@@ -1,6 +1,11 @@
 #include <windows.h>
 #include "events.h"
 #include "assets.h"
+#ifndef UNITYCORE_TEST_HOST
+#include "native_assets.h"
+#include "gta_native_profile.h"
+#include <nlohmann/json.hpp>
+#endif
 #include <bcrypt.h>
 #include <array>
 #include <atomic>
@@ -32,7 +37,7 @@ bool ensure_log_directory(const std::filesystem::path& path) {
         (attributes & FILE_ATTRIBUTE_DIRECTORY) && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
 }
 
-void log_event(std::string_view event) noexcept {
+void write_log(std::string_view event, std::string_view asset_id = {}, std::string_view reason = {}) noexcept {
     try {
         const auto root = host_path().parent_path() / L"UnityAssets";
         const auto directory = root / L"logs";
@@ -53,12 +58,22 @@ void log_event(std::string_view event) noexcept {
         ticks.LowPart = timestamp.dwLowDateTime;
         ticks.HighPart = timestamp.dwHighDateTime;
         out << "{\"timeFileTime\":" << ticks.QuadPart << ",\"event\":\"" << event
-            << "\",\"version\":\"" UNITYCORE_VERSION "\"}\n";
+            << "\",\"version\":\"" UNITYCORE_VERSION "\"";
+#ifndef UNITYCORE_TEST_HOST
+        if (!asset_id.empty()) out << ",\"asset_id\":" << nlohmann::json(asset_id).dump(-1, ' ', false,
+            nlohmann::json::error_handler_t::replace);
+        if (!reason.empty()) out << ",\"reason\":" << nlohmann::json(reason).dump();
+#else
+        (void)asset_id;
+        (void)reason;
+#endif
+        out << "}\n";
         out.close();
     } catch (...) {
         OutputDebugStringW(L"UnityCore: diagnostic log unavailable");
     }
 }
+void log_event(std::string_view event) noexcept { write_log(event); }
 
 #ifndef UNITYCORE_TEST_HOST
 std::string sha256(const std::filesystem::path& path) {
@@ -109,7 +124,7 @@ void run() {
     }
 #else
     constexpr std::string_view gta_hash = UNITYCORE_GTA_HASH;
-    constexpr std::string_view samp_hash = "10D12316C2977AB6F9041B615003B6D2F2ADEED0A414045493B9F2B8D3B12880";
+    constexpr std::string_view samp_hash = unity::gta_profile::samp_hash;
     if (_wcsicmp(name.c_str(), L"gta_sa.exe") != 0 || gta_hash.empty() || sha256(host) != gta_hash) {
         status.store(Status::unsupported);
         emit("compatibility_unverified");
@@ -129,6 +144,7 @@ void run() {
     emit("fixture_ready");
 #else
     emit("approved_files_detected");
+    unity::run_native_smoke_test(assets, host.parent_path() / L"UnityAssets", stop_event, write_log);
 #endif
     WaitForSingleObject(stop_event, INFINITE);
     status.store(Status::stopped);
