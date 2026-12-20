@@ -1,0 +1,10 @@
+{
+  "vehicles": [
+    {
+      "asset_id": "example_vehicle",
+      "base_model": 411,
+      "dff": "vehicles/example.dff",
+      "txd": "vehicles/example.txd"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "UnityProtocol v1 decoded frame",
+  "description": "An inspection model for the binary wire format. The actual transport does not send JSON.",
+  "type": "object",
+  "required": ["protocolVersion", "type", "messageId", "session", "payload"],
+  "additionalProperties": false,
+  "properties": {
+    "protocolVersion": { "const": 1 },
+    "type": { "enum": ["CLIENT_HELLO", "CLIENT_HELLO_ACK", "CLIENT_HEARTBEAT", "CLIENT_HEARTBEAT_ACK"] },
+    "messageId": { "type": "string", "pattern": "^[1-9][0-9]{0,19}$" },
+    "session": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "payload": { "type": "string", "maxLength": 64 }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "enum": ["CLIENT_HELLO", "CLIENT_HELLO_ACK"] } } },
+      "then": {
+        "properties": {
+          "messageId": { "const": "1" },
+          "payload": { "pattern": "^[A-Za-z0-9.-]{1,64}$" }
+        }
+      },
+      "else": { "properties": { "payload": { "const": "" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "CLIENT_HELLO" } } },
+      "then": { "properties": { "session": { "const": "00000000000000000000000000000000" } } },
+      "else": { "properties": { "session": { "not": { "const": "00000000000000000000000000000000" } } } }
+    }
+  ]
+}
