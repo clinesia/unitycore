@@ -41,11 +41,19 @@ struct RenderWareApi {
 
 // One request owns its native resources on the game thread and releases them
 // before returning. A second execution is refused even after failure.
+struct ResidentNativeAsset {
+    void* clump{};
+    void* dictionary{};
+};
+
+// The caller owns both returned resources and must release clump before dictionary.
 class NativeAssetProbe {
 public:
     explicit NativeAssetProbe(NativeAssetData data) : data_(std::move(data)) {}
     const char* execute(const RenderWareApi& api, DWORD game_thread) noexcept;
+    const char* make_resident(const RenderWareApi& api, DWORD game_thread, ResidentNativeAsset& out) noexcept;
 private:
+    const char* execute_impl(const RenderWareApi&, DWORD, ResidentNativeAsset*) noexcept;
     NativeAssetData data_;
     bool attempted_{};
 };

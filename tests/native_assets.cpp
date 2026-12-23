@@ -1,4 +1,5 @@
 #include "native_assets.h"
+#include "uc_signing.h"
 #include "gta_native_profile.h"
 #include <cstring>
 #include <iostream>
@@ -206,6 +207,31 @@ int wmain(int argc, wchar_t** argv) {
         write(asset.txd, raw.txd);
         NativeAssetData prepared;
         require(!unity::prepare_native_asset(root, asset, prepared), "registered asset prepared");
+        // The signed registry uses the existing verifier, then the exact returned bytes
+        // are sanitized and loaded by the existing native preparation path.
+        std::ofstream(root / "manifest.json") <<
+            R"({"vehicles":[{"asset_id":"test","base_model":560,"dff":"test.dff","txd":"test.txd"}]})";
+        std::vector<std::uint8_t> privateKey, publicKey;
+        require(uc::signing::GenerateKeyPair(privateKey, publicKey) == uc::security::Status::Ok, "test key");
+        require(uc::signing::SignAssetRoot(root, privateKey, 7) == uc::security::Status::Ok, "sign fixture");
+        unity::AssetRegistry registry;
+        require(std::string_view(registry.load_verified(fixture, publicKey, {})) == "assets_manifest_loaded",
+            "signed registry loaded");
+        const auto* signedAsset = registry.find("test");
+        require(signedAsset && signedAsset->asset_version == 7 && signedAsset->verified_files, "signed revision");
+        require(!unity::prepare_native_asset(root, *signedAsset, prepared), "verified native asset prepared");
+        reset(0);
+        unity::NativeAssetProbe verifiedProbe(prepared);
+        require(!verifiedProbe.execute(api, GetCurrentThreadId()), "verified bytes reach native loader");
+        auto modified = raw.dff;
+        modified.back() ^= 1;
+        write(asset.dff, modified);
+        const auto tamper = unity::prepare_native_asset(root, *signedAsset, prepared);
+        require(tamper && std::string_view(tamper) == uc::security::StatusName(uc::security::Status::HashMismatch),
+            "same-size tampering rejected by existing hash verifier");
+        reset(0);
+        unity::NativeAssetProbe rejected(std::move(prepared));
+        require(rejected.execute(api, GetCurrentThreadId()) != nullptr && engine.opens == 0, "tampered asset never reaches engine");
         fs::remove(asset.dff);
         require(unity::prepare_native_asset(root, asset, prepared) != nullptr, "missing file rejected");
         reset(0);

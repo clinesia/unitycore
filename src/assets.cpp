@@ -84,11 +84,32 @@ const char* AssetRegistry::load(const fs::path& game_directory) noexcept {
     }
 }
 
+const char* AssetRegistry::load_verified(const std::filesystem::path& game_directory,
+    std::span<const std::uint8_t> public_key, const uc::security::Limits& limits) noexcept {
+    vehicles_.clear();
+    try {
+        const auto root = game_directory / L"UnityAssets";
+        uc::security::Manifest manifest;
+        const auto status = uc::security::VerifyManifestFile(root.wstring(), public_key, limits, manifest);
+        if (status != uc::security::Status::Ok) return uc::security::StatusName(status);
+        if (!manifest.manifest_version || manifest.manifest_version > UINT32_MAX)
+            return "assets_version_invalid";
+        decltype(vehicles_) loaded;
+        for (const auto& asset : manifest.vehicles) {
+            auto dff = resolve_asset(root, asset.dff.path);
+            auto txd = resolve_asset(root, asset.txd.path);
+            if (dff.empty() || txd.empty()) return "assets_file_invalid";
+            loaded.emplace(asset.asset_id, VehicleAsset{asset.asset_id, static_cast<int>(asset.base_model),
+                std::move(dff), std::move(txd), static_cast<std::uint32_t>(manifest.manifest_version),
+                VerifiedAssetFiles{asset.dff, asset.txd, limits}});
+        }
+        vehicles_.swap(loaded);
+        return "assets_manifest_loaded";
+    } catch (...) { return "assets_manifest_invalid"; }
+}
+
 const VehicleAsset* AssetRegistry::find(const std::string& asset_id) const {
     const auto found = vehicles_.find(asset_id);
     return found == vehicles_.end() ? nullptr : &found->second;
 }
 }
-
-
-

@@ -390,8 +390,18 @@ const char* prepare_native_asset(const std::filesystem::path& root, const Vehicl
             return "path_invalid";
         const auto prefix = final_path(directory.handle) + L'\\';
         NativeAssetData loaded;
-        if (const auto reason = read_asset(prefix, asset.dff, loaded.dff_)) return reason;
-        if (const auto reason = read_asset(prefix, asset.txd, loaded.txd_)) return reason;
+        if (asset.verified_files) {
+            const auto& verified = *asset.verified_files;
+            auto limits = verified.limits;
+            limits.max_file_bytes = std::min<std::uint64_t>(limits.max_file_bytes, max_file_size);
+            auto status = uc::security::LoadVerifiedFile(root.wstring(), verified.dff, limits, loaded.dff_);
+            if (status != uc::security::Status::Ok) return uc::security::StatusName(status);
+            status = uc::security::LoadVerifiedFile(root.wstring(), verified.txd, limits, loaded.txd_);
+            if (status != uc::security::Status::Ok) return uc::security::StatusName(status);
+        } else {
+            if (const auto reason = read_asset(prefix, asset.dff, loaded.dff_)) return reason;
+            if (const auto reason = read_asset(prefix, asset.txd, loaded.txd_)) return reason;
+        }
         if (const auto reason = validate_native_asset(loaded)) return reason;
         data = std::move(loaded);
         return nullptr;
@@ -399,6 +409,15 @@ const char* prepare_native_asset(const std::filesystem::path& root, const Vehicl
 }
 
 const char* NativeAssetProbe::execute(const RenderWareApi& api, DWORD game_thread) noexcept {
+    return execute_impl(api, game_thread, nullptr);
+}
+
+const char* NativeAssetProbe::make_resident(const RenderWareApi& api, DWORD game_thread, ResidentNativeAsset& out) noexcept {
+    if (out.clump || out.dictionary) return "resident_output_occupied";
+    return execute_impl(api, game_thread, &out);
+}
+
+const char* NativeAssetProbe::execute_impl(const RenderWareApi& api, DWORD game_thread, ResidentNativeAsset* out) noexcept {
     if (!game_thread || game_thread != GetCurrentThreadId()) return "wrong_game_thread";
     if (attempted_) return "duplicate_load";
     if (!data_.validated_ || data_.dff_.empty() || data_.txd_.empty()) return "asset_not_prepared";
@@ -431,6 +450,17 @@ const char* NativeAssetProbe::execute(const RenderWareApi& api, DWORD game_threa
         return nullptr;
     };
     const auto reason = load();
+    if (out && !reason && streams_closed) {
+        api.set_dictionary(owned.previous);
+        owned.restored = api.current_dictionary() == owned.previous;
+        if (owned.restored) {
+            out->clump = std::exchange(owned.clump, nullptr);
+            out->dictionary = std::exchange(owned.dictionary, nullptr);
+            return nullptr;
+        }
+        owned.release();
+        return "native_cleanup_failed";
+    }
     const bool released = owned.release();
     if (!released || !streams_closed) return "native_cleanup_failed";
     return reason;
