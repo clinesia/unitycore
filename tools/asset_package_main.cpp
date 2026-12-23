@@ -3,6 +3,13 @@
 
 using namespace uc::release;
 
+namespace {
+int emit(std::string_view diagnostic, int exitCode) {
+    std::cout << diagnostic << '\n' << std::flush;
+    return std::cout ? exitCode : 5;
+}
+}
+
 int wmain(int argc, wchar_t** argv) {
     PackageOperation op = PackageOperation::Inspect;
     int first = 1;
@@ -20,18 +27,15 @@ int wmain(int argc, wchar_t** argv) {
     }
     const int count = op == PackageOperation::Compare ? 2 : 1;
     if (first < 0 || argc != first + 2 + count) {
-        std::cout << "{\"schema_version\":1,\"status\":\"UsageError\",\"exit_code\":2}\n";
         std::cerr << "Usage: UnityCoreAssetPackage [inspect|list|compare|record|initialize|recover] POLICY_ROOT STATE_ROOT PACKAGE [PACKAGE]\n";
-        return 2;
+        return emit("{\"schema_version\":1,\"status\":\"UsageError\",\"exit_code\":2}", 2);
     }
     try {
         std::array<std::filesystem::path, 2> packages;
         for (int i = 0; i < count; ++i) packages[i] = argv[first + 2 + i];
         const auto result = administerPackage(op, argv[first], argv[first + 1], std::span(packages).first(count));
-        std::cout << result.diagnostic.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
-        return result.exitCode;
+        return emit(result.diagnostic.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), result.exitCode);
     } catch (...) {
-        std::cout << "{\"schema_version\":1,\"status\":\"StateIoError\",\"exit_code\":5}\n";
-        return 5;
+        return emit("{\"schema_version\":1,\"status\":\"StateIoError\",\"exit_code\":5}", 5);
     }
 }

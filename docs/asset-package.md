@@ -60,7 +60,7 @@ These operations are for the standalone synthetic development policy scope. Prod
 
 ## Result format
 
-The CLI emits a single JSON diagnostic on stdout. It includes schema version, operation, status, phase, verifier status, exit code and verified revision/inventory information as available. Usage errors also print a short usage line to stderr. The accepted revision/digest describes persisted state; `manifest_revision` and `manifest_sha256` describe an inspected package. A nonzero exit code always means the requested operation did not succeed; an `Ok` verifier status on a state/policy failure does not indicate that package verification occurred.
+The CLI emits a single JSON diagnostic on stdout when output is available. It includes schema version, operation, status, phase, verifier status, exit code and verified revision/inventory information as available. Usage errors also print a short usage line to stderr. The accepted revision/digest describes persisted state; `manifest_revision` and `manifest_sha256` describe an inspected package. Both `Recorded` and `AlreadyRecorded` use the `Commit` phase. An `Ok` verifier status on a state/policy failure does not indicate that package verification occurred. The CLI flushes and checks stdout before returning success. If receipt delivery fails, it returns exit code 5; the diagnostic itself may be absent or incomplete. An explicit recording operation may already have committed, so the operator must retry the same package to obtain the idempotent result.
 
 | Code | Classification |
 | --- | --- |
@@ -68,6 +68,6 @@ The CLI emits a single JSON diagnostic on stdout. It includes schema version, op
 | 2 | Usage error |
 | 3 | Package or revision validation rejection |
 | 4 | Policy, state, ownership or recovery rejection |
-| 5 | Storage I/O, contention or uncertain commit |
+| 5 | Storage I/O, contention, uncertain commit or diagnostic output failure |
 
 The operator should handle `CommitUncertain` by retrying the same authenticated package under the normal store transaction after resolving the storage condition. If state cannot be established, keep the operation blocked and follow the explicit trusted recovery policy. A validation command cannot repair, reset or advance the revision record. Only declared manifest entries are listed; unrelated files have no verified status. Results are point-in-time package evidence; future consumers must reverify actual bytes. Local state protection remains limited to its trusted environment and requires external authoritative checkpoint evidence for production assurance.

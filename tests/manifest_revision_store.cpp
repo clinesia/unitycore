@@ -307,6 +307,56 @@ void interruptedWrites() {
     require(!fs::exists(f.state / L"revision.pending"), "staging removed after commit");
 }
 
+struct ReplacementBlocker {
+    fs::path current;
+    HANDLE reader{INVALID_HANDLE_VALUE};
+    ~ReplacementBlocker() { if (reader != INVALID_HANDLE_VALUE) CloseHandle(reader); }
+    void release() {
+        if (reader != INVALID_HANDLE_VALUE) CloseHandle(reader);
+        reader = INVALID_HANDLE_VALUE;
+    }
+};
+
+bool blockReplacement(CommitStep step, void* context) noexcept {
+    if (step != CommitStep::BeforeReplace) return true;
+    auto& blocker = *static_cast<ReplacementBlocker*>(context);
+    // Share read but not delete: the real filesystem replacement must fail.
+    blocker.reader = CreateFileW(blocker.current.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    return blocker.reader != INVALID_HANDLE_VALUE;
+}
+
+void storageFailureRecovery() {
+    Fixture f;
+    f.enroll();
+    const auto second = f.package(L"second", 2);
+    const auto third = f.package(L"third", 3);
+    const auto current = f.state / L"revision.state";
+    const auto pending = f.state / L"revision.pending";
+    const auto before = bytes(current);
+    ReplacementBlocker blocker{current};
+    const auto blocked = f.store(blockReplacement, &blocker).record(second);
+    require(blocker.reader != INVALID_HANDLE_VALUE, "replacement blocker obtained real file handle");
+    expect(blocked, RevisionStatus::CommitUncertain, "OS rejects replacement of open committed record");
+    require(!blocked.record, "no success record on replacement failure");
+    blocker.release();
+    require(bytes(current) == before && fs::exists(pending), "failed replacement preserved committed bytes and stage");
+    f.current(1);
+    expect(f.store().record(second), RevisionStatus::Recorded, "retry after replacement blocker released");
+    f.current(2);
+
+    require(signing::WriteAll(pending, "partial", 7), "create interrupted fixture stage");
+    ReplacementBlocker stage{pending};
+    require(blockReplacement(CommitStep::BeforeReplace, &stage), "hold staging file open");
+    const auto busy = f.store().record(third);
+    expect(busy, RevisionStatus::StateBusy, "real staging sharing failure");
+    require(fs::exists(pending), "busy staging file retained");
+    stage.release();
+    f.current(2);
+    expect(f.store().record(third), RevisionStatus::Recorded, "retry safely removes abandoned stage");
+    f.current(3);
+}
+
 struct Barrier {
     std::mutex mutex;
     std::condition_variable cv;
@@ -471,6 +521,7 @@ int wmain(int argc, wchar_t** argv) {
         stateAndRecovery();
         boundaries();
         interruptedWrites();
+        storageFailureRecovery();
         concurrency();
         processRecovery();
         std::cout << "Manifest revision persistence, rollback, concurrency and recovery tests passed\n";

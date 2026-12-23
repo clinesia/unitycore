@@ -2,6 +2,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
+#include <string>
 #include <span>
 #include <stdexcept>
 
@@ -270,7 +272,13 @@ void native_texture(Bytes& input, AssetBytes& out) {
     case 23: case 25: case 26: pixel = 2; break;
     default: throw Unsupported{};
     }
-    require(block ? (flags & 8) && depth == (block == 8 ? 4 : 8) : !(flags & 8) && depth == pixel * 8);
+    // Compressed rasters record either the block bit depth or, as in the stock SA
+    // vehicle TXDs (e.g. DXT1 raster 565 / DXT3 raster 4444, depth 16), the depth
+    // of the RenderWare raster pixel format. Mip sizes are still validated per block.
+    const auto raster_format = raster & 0x0F00u;
+    const bool raster_depth = (raster_format == 0x100 || raster_format == 0x200 || raster_format == 0x300)
+        ? depth == 16 : raster_format == 0x500 && depth == 32;
+    require(block ? (flags & 8) && (depth == (block == 8 ? 4 : 8) || raster_depth) : !(flags & 8) && depth == pixel * 8);
     auto remaining = data.subspan(88);
     unsigned w = width, h = height;
     for (unsigned i = 0; i < mips; ++i) {
@@ -376,6 +384,176 @@ const char* validate_native_asset(NativeAssetData& data) noexcept {
         return nullptr;
     } catch (const Unsupported&) { return "unsupported_renderware_format"; }
     catch (...) { return "malformed_renderware_data"; }
+}
+
+namespace {
+std::string lower_name(Bytes extension_data) {
+    auto children = extension_data;
+    while (!children.empty()) {
+        const auto plugin = take(children);
+        if (plugin.type != rw_frame_name) continue;
+        std::string name(plugin.data.begin(), std::find(plugin.data.begin(), plugin.data.end(), 0));
+        for (auto& c : name) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        return name;
+    }
+    return {};
+}
+bool ends_with(std::string_view value, std::string_view suffix) {
+    return value.size() >= suffix.size() && value.substr(value.size() - suffix.size()) == suffix;
+}
+void append_real(AssetBytes& out, float value) {
+    std::uint32_t bits{};
+    std::memcpy(&bits, &value, sizeof(bits));
+    append_u32(out, bits);
+}
+// SA vehicle DFFs mark paintable and light materials with reserved placeholder
+// colours that CVehicleModelInfo replaces only for the stock render path. The
+// private clone never takes that path, so map them to fixed neutral colours.
+void remap_vehicle_colours(AssetBytes& clump) {
+    struct Map { std::uint8_t from[3], to[3]; };
+    static constexpr Map maps[] = {
+        {{60, 255, 0}, {170, 172, 178}},   // primary paint
+        {{255, 0, 175}, {70, 72, 78}},     // secondary paint
+        {{0, 255, 255}, {120, 120, 120}},  // tertiary paint
+        {{255, 0, 255}, {120, 120, 120}},  // quaternary paint
+        {{255, 175, 0}, {210, 210, 210}},  // front-left light
+        {{0, 255, 200}, {210, 210, 210}},  // front-right light
+        {{185, 255, 0}, {150, 30, 30}},    // rear-left light
+        {{255, 60, 0}, {150, 30, 30}}};    // rear-right light
+    const Bytes all(clump);
+    Bytes input = all;
+    auto children = take(input, rw_clump).data;
+    take(children, rw_struct);
+    take(children, rw_frame_list);
+    auto geometries = take(children, rw_geometry_list).data;
+    const auto count = u32(take(geometries, rw_struct).data, 0);
+    for (std::uint32_t g = 0; g < count; ++g) {
+        auto geometry = take(geometries, rw_geometry).data;
+        take(geometry, rw_struct);
+        auto list = take(geometry, rw_material_list).data;
+        take(list, rw_struct);
+        while (!list.empty()) {
+            auto material = take(list, rw_material).data;
+            const auto properties = take(material, rw_struct).data;
+            const auto offset = static_cast<std::size_t>(properties.data() - all.data()) + 4;
+            for (const auto& map : maps)
+                if (std::equal(std::begin(map.from), std::end(map.from), clump.begin() + static_cast<std::ptrdiff_t>(offset)))
+                    std::copy(std::begin(map.to), std::end(map.to), clump.begin() + static_cast<std::ptrdiff_t>(offset));
+        }
+    }
+}
+}
+
+const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float wheel_scale, AssetBytes& out) noexcept {
+    out.clear();
+    try {
+        if (!(wheel_scale >= 0.1f && wheel_scale <= 4.0f)) return "wheel_scale_invalid";
+        Bytes input = clump;
+        const auto root = take(input, rw_clump);
+        require(input.empty());
+        auto children = root.data;
+        const auto info = take(children, rw_struct);
+        require(info.data.size() == 12);
+        const auto frames = take(children, rw_frame_list);
+        const auto geometries = take(children, rw_geometry_list);
+        std::vector<Chunk> atomics(u32(info.data, 0), Chunk{});
+        for (auto& atomic : atomics) atomic = take(children, rw_atomic);
+        const auto tail = take(children, rw_extension);
+        require(children.empty());
+
+        auto frame_parts = frames.data;
+        const auto frame_info = take(frame_parts, rw_struct);
+        const auto frame_count = u32(frame_info.data, 0);
+        require(frame_count > 0 && frame_info.data.size() == 4ull + 56ull * frame_count);
+        std::vector<Chunk> frame_extensions;
+        std::vector<std::string> names;
+        for (std::uint32_t i = 0; i < frame_count; ++i) {
+            frame_extensions.push_back(take(frame_parts, rw_extension));
+            names.push_back(lower_name(frame_extensions.back().data));
+        }
+        require(frame_parts.empty());
+
+        struct Wheel { std::uint32_t dummy; bool left; };
+        std::vector<Wheel> dummies;
+        for (std::uint32_t i = 0; i < frame_count; ++i)
+            for (const char* side : {"l", "r"}) for (const char* axle : {"f", "m", "b"})
+                if (names[i] == std::string("wheel_") + side + axle + "_dummy") dummies.push_back({i, *side == 'l'});
+        std::optional<std::size_t> wheel;
+        for (std::size_t i = 0; i < atomics.size(); ++i) {
+            const auto frame = u32(atomics[i].data, 12);
+            require(frame < frame_count);
+            if (names[frame] == "wheel") {
+                if (wheel) return "vehicle_wheel_ambiguous";
+                wheel = i;
+            }
+        }
+        const bool attach_wheels = wheel && !dummies.empty();
+
+        AssetBytes atomic_payload;
+        std::uint32_t kept = 0;
+        for (std::size_t i = 0; i < atomics.size(); ++i) {
+            const auto& name = names[u32(atomics[i].data, 12)];
+            if (ends_with(name, "_dam") || ends_with(name, "_vlo") || name.starts_with("extra") ||
+                (attach_wheels && i == *wheel)) continue;
+            append(atomic_payload, atomics[i]);
+            ++kept;
+        }
+        AssetBytes frame_struct(frame_info.data.begin(), frame_info.data.end());
+        AssetBytes frame_tail;
+        for (const auto& extension : frame_extensions) append(frame_tail, extension);
+        if (attach_wheels) {
+            // Atomic chunk layout after validation: struct (frame, geometry, flags, unused) + extension.
+            auto wheel_parts = atomics[*wheel].data;
+            const auto wheel_info = take(wheel_parts, rw_struct);
+            const auto wheel_extension = take(wheel_parts, rw_extension);
+            for (const auto& entry : dummies) {
+                const auto frame = frame_count + static_cast<std::uint32_t>(&entry - dummies.data());
+                const float s = wheel_scale, r = entry.left ? -s : s;
+                for (float v : {r, 0.f, 0.f, 0.f, r, 0.f, 0.f, 0.f, s, 0.f, 0.f, 0.f}) append_real(frame_struct, v);
+                append_u32(frame_struct, entry.dummy);
+                append_u32(frame_struct, 0);
+                append(frame_tail, Chunk{rw_extension, root.version, {}}, {});
+                AssetBytes atomic_struct;
+                append_u32(atomic_struct, frame);
+                append_u32(atomic_struct, u32(wheel_info.data, 4));
+                append_u32(atomic_struct, u32(wheel_info.data, 8));
+                append_u32(atomic_struct, u32(wheel_info.data, 12));
+                AssetBytes atomic_data;
+                append(atomic_data, wheel_info, atomic_struct);
+                append(atomic_data, wheel_extension);
+                append(atomic_payload, atomics[*wheel], atomic_data);
+                ++kept;
+            }
+            const auto total = frame_count + static_cast<std::uint32_t>(dummies.size());
+            std::memcpy(frame_struct.data(), &total, sizeof(total));
+        }
+        if (!kept) return "vehicle_visual_empty";
+        AssetBytes frame_payload;
+        append(frame_payload, frame_info, frame_struct);
+        frame_payload.insert(frame_payload.end(), frame_tail.begin(), frame_tail.end());
+        AssetBytes clump_info(info.data.begin(), info.data.end());
+        std::memcpy(clump_info.data(), &kept, sizeof(kept));
+        AssetBytes payload;
+        append(payload, info, clump_info);
+        append(payload, frames, frame_payload);
+        append(payload, geometries);
+        payload.insert(payload.end(), atomic_payload.begin(), atomic_payload.end());
+        append(payload, tail);
+        AssetBytes result;
+        append(result, root, payload);
+        out = validate_clump(result);
+        remap_vehicle_colours(out);
+        return nullptr;
+    } catch (const Unsupported&) { out.clear(); return "unsupported_renderware_format"; }
+    catch (...) { out.clear(); return "malformed_renderware_data"; }
+}
+
+const char* prepare_vehicle_visual(NativeAssetData& data, float wheel_scale) noexcept {
+    if (!data.validated_) { data = {}; return "asset_not_prepared"; }
+    AssetBytes subset;
+    if (const auto reason = vehicle_visual_subset(data.dff_, wheel_scale, subset)) { data = {}; return reason; }
+    data.dff_ = std::move(subset);
+    return nullptr;
 }
 
 const char* prepare_native_asset(const std::filesystem::path& root, const VehicleAsset& asset,

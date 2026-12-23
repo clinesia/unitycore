@@ -442,7 +442,8 @@ RevisionResult ManifestRevisionStore::run(Operation operation, const std::filesy
         if (pending != RevisionStatus::Ok && pending != RevisionStatus::StateMissing)
             return {pending, verified, prior, floor};
     }
-    if (prior && candidate == prior->checkpoint) return {RevisionStatus::AlreadyRecorded, verified, prior, floor};
+    if (prior && candidate == prior->checkpoint)
+        return {RevisionStatus::AlreadyRecorded, verified, prior, floor, RevisionResult::Stage::Commit};
     const RevisionRecord next{policy_.catalog, candidate, key};
     status = commit(paths, next, loaded != RevisionStatus::StateMissing, observer_, context_);
     if (status == RevisionStatus::CommitUncertain) return {status, verified, {}, 0, RevisionResult::Stage::Commit};

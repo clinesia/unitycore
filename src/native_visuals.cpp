@@ -160,13 +160,19 @@ bool LocalResolver::clear() noexcept {
     }
     return ok;
 }
-std::array<unsigned char, 8> gatewayPatch(std::uintptr_t target) noexcept {
+std::array<unsigned char, 8> gatewayPatch(std::uintptr_t target, std::uintptr_t entry) noexcept {
     auto bytes = originalEntry;
     bytes[0] = 0xE9;
-    const auto displacement = static_cast<std::uint32_t>(target - (drawEntry + 5));
+    const auto displacement = static_cast<std::uint32_t>(target - (entry + 5));
     for (unsigned i = 0; i < 4; ++i) bytes[i+1] = static_cast<unsigned char>(displacement >> (i*8));
     bytes[5] = bytes[6] = 0x90;
     return bytes;
+}
+std::uintptr_t gatewayTarget(const std::array<unsigned char, 8>& patch, std::uintptr_t entry) noexcept {
+    if (patch[0] != 0xE9 || patch[5] != 0x90 || patch[6] != 0x90 || patch[7] != originalEntry[7]) return 0;
+    std::uint32_t displacement{};
+    for (unsigned i = 0; i < 4; ++i) displacement |= static_cast<std::uint32_t>(patch[i+1]) << (i*8);
+    return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(entry + 5 + displacement));
 }
 
 static bool finite(const Matrix& m) noexcept {
@@ -174,10 +180,89 @@ static bool finite(const Matrix& m) noexcept {
         for (int i = 0; i < 3; ++i) if (!std::isfinite(v[i])) return false;
     return true;
 }
+int paintSlot(const std::uint8_t* rgb) noexcept {
+    if (!rgb) return 0;
+    if (std::equal(primaryPaint.begin(), primaryPaint.end(), rgb)) return 1;
+    if (std::equal(secondaryPaint.begin(), secondaryPaint.end(), rgb)) return 2;
+    return 0;
+}
+float wheelChildScale(const Matrix& m, float scale) noexcept {
+    constexpr float e = 1e-5f;
+    if (!finite(m) || !(scale > 0.f)) return 0.f;
+    const float r = m.right[0];
+    const bool shape = std::fabs(std::fabs(r) - scale) < e && std::fabs(m.up[1] - r) < e && std::fabs(m.at[2] - scale) < e &&
+        std::fabs(m.right[1]) < e && std::fabs(m.right[2]) < e && std::fabs(m.up[0]) < e && std::fabs(m.up[2]) < e &&
+        std::fabs(m.at[0]) < e && std::fabs(m.at[1]) < e &&
+        std::fabs(m.pos[0]) < e && std::fabs(m.pos[1]) < e && std::fabs(m.pos[2]) < e;
+    return shape ? r : 0.f;
+}
+bool presentationComplete(bool stationary, const WheelDiscovery& w) noexcept {
+    return stationary || (!w.incomplete && w.expected > 0 && w.found == w.expected && w.mirrored == w.expected);
+}
+WheelScan scanClone(const void* clump, float scale, ReadMemory read, AtomicVisit visit, void* context) noexcept {
+    struct Object { std::uint8_t type, subtype, flags, privateFlags; void* parent; };
+    static_assert(sizeof(Object) == 8 && sizeof(void*) == 4, "x86 RenderWare layout");
+    constexpr std::uintptr_t listHead = 0x08, clumpLink = 0x40, modelling = 0x10;
+    WheelScan scan{};
+    if (!clump || !read) return scan;
+    const auto head = reinterpret_cast<std::uintptr_t>(clump) + listHead;
+    std::uintptr_t link{};
+    if (!read(reinterpret_cast<const void*>(head), &link, sizeof(link))) return scan;
+    bool readable = true;
+    unsigned visited = 0;
+    for (; link && link != head && visited < maxCloneAtomics; ++visited) {
+        const auto atomic = link - clumpLink;
+        Object object{};
+        if (!read(reinterpret_cast<const void*>(atomic), &object, sizeof(object))) return scan;
+        float lateral = 0.f;
+        void* dummy = nullptr;
+        Matrix child{};
+        Object frame{};
+        const auto* parent = static_cast<const std::uint8_t*>(object.parent);
+        if (!parent || !read(parent + modelling, &child, sizeof(child)) || !read(parent, &frame, sizeof(frame))) {
+            readable = false;
+        } else {
+            lateral = wheelChildScale(child, scale);
+            dummy = frame.parent;
+            if (lateral != 0.f && !dummy) readable = false;
+        }
+        if (lateral != 0.f) ++scan.found;
+        if (visit && !visit(context, atomic, lateral, dummy)) { scan.aborted = true; return scan; }
+        if (!read(reinterpret_cast<const void*>(link), &link, sizeof(link))) return scan;
+    }
+    scan.walked = link == head;
+    scan.framesReadable = readable;
+    return scan;
+}
+int wheelNode(const Matrix& rest) noexcept {
+    if (!finite(rest)) return 0;
+    const bool left = rest.pos[0] < 0.f, front = rest.pos[1] >= 0.f;
+    return left ? (front ? carWheelLF : carWheelLB) : (front ? carWheelRF : carWheelRB);
+}
+bool mirroredWheel(const Matrix& stock, const Matrix& rest, float lateral, float scale, float suspension,
+    Matrix& out) noexcept {
+    if (!finite(stock) || !finite(rest) || !std::isfinite(suspension) || std::fabs(suspension) > 2.f ||
+        !(scale > 0.f) || std::fabs(std::fabs(lateral) - scale) > 1e-5f) return false;
+    for (const auto* v : {stock.right, stock.up, stock.at}) {
+        const float length = std::sqrt(v[0]*v[0] + v[1]*v[1] + v[2]*v[2]);
+        if (!(length > 0.01f && length < 10.f)) return false;
+    }
+    out = {};
+    // child = diag(r, r, s) without translation, so child^-1 * stock divides the rows.
+    for (int i = 0; i < 3; ++i) {
+        out.right[i] = stock.right[i] / lateral;
+        out.up[i] = stock.up[i] / lateral;
+        out.at[i] = stock.at[i] / scale;
+        out.pos[i] = rest.pos[i];
+    }
+    out.pos[2] += suspension;
+    out.flags = 0; // general matrix: no orthonormal or identity claim
+    return finite(out);
+}
 void* DrawRouter::draw(void* stock, std::uintptr_t caller, Render original) noexcept {
     if (!original) return stock;
     if (GetCurrentThreadId() != thread_ || caller != drawCaller || !eligible_ ||
-        inDraw_ || !backend_.healthy()) return original(stock);
+        inDraw_ || faults_ || !backend_.healthy()) return original(stock);
     const auto key = resolver_.match(stock);
     if (!key || !eligible_(resolver_.entity(*key), stock)) return original(stock);
     const auto cloneId = visuals_.drawSelection(key->vehicleId);
@@ -196,14 +281,22 @@ void* DrawRouter::draw(void* stock, std::uintptr_t caller, Render original) noex
     auto* previousDictionary = ops.streams.current_dictionary();
     inDraw_ = true;
     const bool transformed = ops.transform(target, &live, 0) && ops.update(target);
-    if (transformed) original(clone);
+    bool drawn = false, undone = true;
+    if (transformed) {
+        PresentationState state;
+        const bool presented = !present_ || present_(resolver_.entity(*key), clone, state);
+        if (presented) { original(clone); drawn = true; }
+        // Partial presentation is undone even when the clone was not drawn.
+        undone = !restore_ || restore_(state);
+    }
     const bool restored = ops.transform(target, &saved, 0) && ops.update(target);
     if (ops.streams.current_dictionary() != previousDictionary)
         ops.streams.set_dictionary(previousDictionary);
     const bool dictionaryRestored = ops.streams.current_dictionary() == previousDictionary;
     inDraw_ = false;
-    if (!restored || !dictionaryRestored) disable();
-    return transformed ? stock : original(stock);
+    faults_ |= (restored ? 0u : faultRoot) | (dictionaryRestored ? 0u : faultDictionary) | (undone ? 0u : faultPresentation);
+    if (faults_) disable();
+    return drawn ? stock : original(stock);
 }
 }
 

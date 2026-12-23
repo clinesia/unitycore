@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "native_assets.h"
 #include "uc_signing.h"
+#include <array>
 #include <bit>
 #include <fstream>
 
@@ -55,7 +56,7 @@ inline AssetBytes dictionary() {
     word(texture,8); texture.resize(100,0);
     return chunk(22,join({chunk(1,{1,0,2,0}),chunk(21,join({chunk(1,texture),chunk(3)})),chunk(3)}));
 }
-inline bool create(const std::filesystem::path& game) {
+inline bool create(const std::filesystem::path& game, const std::array<AssetBytes, 4>* custom = nullptr) {
     namespace fs=std::filesystem;
     // Refuse existing destinations; fixture generation never overwrites assets.
     if (!fs::create_directory(game)) return false;
@@ -64,8 +65,8 @@ inline bool create(const std::filesystem::path& game) {
     auto write=[&](const char* name,const AssetBytes& data) {
         return uc::signing::WriteAll(root/name,data.data(),data.size());
     };
-    if (!write("a.dff",model(false)) || !write("b.dff",model(true)) ||
-        !write("a.txd",dictionary()) || !write("b.txd",dictionary())) return false;
+    if (!write("a.dff",custom?(*custom)[0]:model(false)) || !write("b.dff",custom?(*custom)[2]:model(true)) ||
+        !write("a.txd",custom?(*custom)[1]:dictionary()) || !write("b.txd",custom?(*custom)[3]:dictionary())) return false;
     const std::string manifest=R"({"vehicles":[{"asset_id":"variant_a","base_model":560,"dff":"a.dff","txd":"a.txd"},{"asset_id":"variant_b","base_model":560,"dff":"b.dff","txd":"b.txd"}]})";
     if (!uc::signing::WriteAll(root/"manifest.json",manifest.data(),manifest.size())) return false;
     std::vector<std::uint8_t> priv,pub;

@@ -176,16 +176,30 @@ void testPolicy() {
     f.policy = original;
     Fixture::write(f.policyRoot / L"release-policy.json", "{\"schema_version\":1," + f.policy.dump().substr(1));
     expect(f.call(PackageOperation::Inspect, first), 4, "InvalidPolicy");
+    Fixture::write(f.policyRoot / L"release-policy.json", std::string(4097, ' '));
+    expect(f.call(PackageOperation::Inspect, first), 4, "InvalidPolicy");
+    f.policy = original;
+    f.policy["authority_revision"] = 1.0;
+    f.writePolicy();
+    expect(f.call(PackageOperation::Inspect, first), 4, "InvalidPolicy");
+    f.policy = original;
     f.writePolicy();
     const std::array paths{first};
     expect(administerPackage(PackageOperation::Inspect, first, f.state, paths), 4, "UnsafeLocation");
     require(fs::is_empty(f.state), "invalid policy cannot initialize state");
 }
 
-PackageResult cli(const fs::path& executable, const Fixture& f, const std::vector<std::wstring>& args) {
+PackageResult cli(const fs::path& executable, const Fixture& f, const std::vector<std::wstring>& args, bool closeOutput = false) {
     const auto outputPath = f.root / L"cli-output.json";
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
-    HANDLE output = CreateFileW(outputPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE output = INVALID_HANDLE_VALUE;
+    if (closeOutput) {
+        HANDLE reader{};
+        require(CreatePipe(&reader, &output, &inherit, 0) != FALSE, "create output pipe fixture");
+        CloseHandle(reader);
+    } else {
+        output = CreateFileW(outputPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
     HANDLE input = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     require(output != INVALID_HANDLE_VALUE && input != INVALID_HANDLE_VALUE, "CLI fixture handles");
     auto quote = [](const std::wstring& s) { return L"\"" + s + L"\""; };
@@ -207,8 +221,30 @@ PackageResult cli(const fs::path& executable, const Fixture& f, const std::vecto
     else { TerminateProcess(process.hProcess, 1); WaitForSingleObject(process.hProcess, 5000); }
     CloseHandle(process.hProcess);
     require(wait == WAIT_OBJECT_0, "CLI exits");
+    if (closeOutput) return {static_cast<int>(code), {}};
     const auto data = Fixture::read(outputPath);
     return {static_cast<int>(code), json::parse(data)};
+}
+
+void testReleaseReceipt(const fs::path& executable) {
+    Fixture f;
+    const auto first = f.root / L"first";
+    const auto second = f.package(L"second", 2, {{"alpha", 401}});
+    f.policy["authorize_initialize"] = true;
+    f.writePolicy();
+    expect(f.call(PackageOperation::Initialize, first), 0, "Recorded");
+    const auto before = Fixture::read(f.state / L"revision.state");
+    const auto policy = f.policyRoot.wstring(), state = f.state.wstring(), candidate = second.wstring();
+
+    const auto inspection = cli(executable, f, {L"inspect", policy, state, candidate}, true);
+    require(inspection.exitCode == 5, "failed inspection output must return failure");
+    require(Fixture::read(f.state / L"revision.state") == before, "failed inspection receipt leaves state unchanged");
+    const auto recording = cli(executable, f, {L"record", policy, state, candidate}, true);
+    require(recording.exitCode == 5, "failed recording receipt must return failure");
+    const auto retry = cli(executable, f, {L"record", policy, state, candidate});
+    expect(retry, 0, "AlreadyRecorded");
+    require(retry.diagnostic["accepted_revision"] == 2 && retry.diagnostic["phase"] == "Commit",
+        "retry recovers committed result with a consistent commit diagnostic");
 }
 
 void testCli(const fs::path& executable) {
@@ -224,6 +260,51 @@ void testCli(const fs::path& executable) {
     expect(cli(executable, f, {L"list", policy, state, p}), 0, "Verified");
     expect(cli(executable, f, {L"record", policy, state, p}), 0, "AlreadyRecorded");
 }
+
+void testReleaseAssurance() {
+    Fixture f;
+    const auto first = f.root / L"first";
+    const auto later = f.package(L"later", 2, {{"alpha", 401}});
+    const auto empty = f.package(L"empty", 3, {});
+    const auto unauthorized = f.package(L"unauthorized", 4, {{"alpha", 404}});
+    std::vector<std::uint8_t> otherPrivate, otherPublic;
+    require(signing::GenerateKeyPair(otherPrivate, otherPublic) == security::Status::Ok, "independent fixture signer");
+    require(signing::SignAssetRoot(unauthorized, otherPrivate, 4) == security::Status::Ok, "sign package with untrusted test key");
+    f.policy["authorize_initialize"] = true;
+    f.writePolicy();
+    expect(f.call(PackageOperation::Initialize, first), 0, "Recorded");
+    f.policy["authorize_initialize"] = false;
+    f.writePolicy();
+    const auto initial = Fixture::read(f.state / L"revision.state");
+    const auto inspection = f.call(PackageOperation::Inspect, later);
+    expect(inspection, 0, "Verified");
+    require(inspection.diagnostic == f.call(PackageOperation::Inspect, later).diagnostic, "repeated inspection diagnostic is deterministic");
+    require(inspection.diagnostic["manifest_sha256"] == Fixture::digest(later), "receipt describes exact signed manifest bytes");
+    require(inspection.diagnostic.dump().find(f.policy["public_key"].get<std::string>()) == std::string::npos,
+        "diagnostic omits policy key material");
+    const auto rejected = f.call(PackageOperation::Record, unauthorized);
+    expect(rejected, 3, "VerificationFailed");
+    require(rejected.diagnostic["verifier_status"] == "BadSignature", "untrusted signer rejected through CLI contract");
+    require(Fixture::read(f.state / L"revision.state") == initial, "untrusted signed package cannot mutate accepted record");
+
+    const auto lock = f.state / L"revision.lock";
+    const auto held = f.state / L"fixture-held.lock";
+    fs::rename(lock, held);
+    expect(f.call(PackageOperation::Inspect, later), 4, "StateMissing");
+    require(!fs::exists(lock) && Fixture::read(f.state / L"revision.state") == initial,
+        "read-only inspection never recreates a missing lock");
+    fs::rename(held, lock);
+
+    expect(f.call(PackageOperation::Record, later), 0, "Recorded");
+    const auto listed = f.call(PackageOperation::List, empty);
+    expect(listed, 0, "Verified");
+    require(listed.diagnostic["asset_count"] == 0 && listed.diagnostic["assets"] == json::array(), "signed empty inventory is valid");
+    const auto compared = f.call(PackageOperation::Compare, later, empty);
+    expect(compared, 0, "Verified");
+    require(compared.diagnostic["changes"]["removed"] == json::array({"alpha"}), "empty catalog comparison");
+    expect(f.call(PackageOperation::Record, empty), 0, "Recorded");
+    expect(f.call(PackageOperation::Record, later), 3, "VerificationFailed");
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -232,6 +313,8 @@ int wmain(int argc, wchar_t** argv) {
         testAdministration();
         testPolicy();
         testCli(fs::path(argv[1]));
+        testReleaseAssurance();
+        testReleaseReceipt(fs::path(argv[1]));
         std::cout << "Offline asset package administration and CLI tests passed\n";
         return 0;
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
