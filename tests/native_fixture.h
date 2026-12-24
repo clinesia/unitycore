@@ -56,6 +56,45 @@ inline AssetBytes dictionary() {
     word(texture,8); texture.resize(100,0);
     return chunk(22,join({chunk(1,{1,0,2,0}),chunk(21,join({chunk(1,texture),chunk(3)})),chunk(3)}));
 }
+// Development weapon fixture: UnityAssets\wa.*, wb.*, weapons.json (exact sizes and
+// SHA-256) signed into weapons.sig with an ephemeral key; only the public key is kept.
+inline std::string weaponManifest(const std::array<AssetBytes, 4>& files, std::uint32_t baseModel,
+    std::uint64_t version = 1) {
+    std::string entries;
+    const char* names[4]={"wa.dff","wa.txd","wb.dff","wb.txd"};
+    for (int v=0; v<2; ++v) {
+        std::string refs;
+        for (int k=0; k<2; ++k) {
+            const auto& bytes=files[v*2+k];
+            std::array<std::uint8_t,uc::security::kSha256Size> digest{};
+            if (uc::security::Sha256(bytes,digest)!=uc::security::Status::Ok) return {};
+            const char* kind=k?"txd":"dff";
+            refs+=std::string(",\"")+kind+"\":\""+names[v*2+k]+"\",\""+kind+"_size\":"+std::to_string(bytes.size())+
+                ",\""+kind+"_sha256\":\""+uc::security::ToHex(digest)+"\"";
+        }
+        entries+=std::string(v?",":"")+"{\"asset_id\":\"weapon_"+(v?"b":"a")+"\",\"base_model\":"+std::to_string(baseModel)+refs+"}";
+    }
+    return "{\"schema_version\":1,\"manifest_version\":"+std::to_string(version)+",\"weapons\":["+entries+"]}";
+}
+inline bool createWeapons(const std::filesystem::path& game, const std::array<AssetBytes, 4>* custom = nullptr,
+    std::uint32_t baseModel = 355) {
+    namespace fs=std::filesystem;
+    if (!fs::create_directory(game)) return false; // never overwrites
+    const auto root=game/L"UnityAssets";
+    if (!fs::create_directory(root)) return false;
+    const std::array<AssetBytes,4> files=custom?*custom:std::array<AssetBytes,4>{model(false),dictionary(),model(true),dictionary()};
+    const char* names[4]={"wa.dff","wa.txd","wb.dff","wb.txd"};
+    for (int i=0;i<4;++i) if (!uc::signing::WriteAll(root/names[i],files[i].data(),files[i].size())) return false;
+    const auto manifest=weaponManifest(files,baseModel);
+    std::vector<std::uint8_t> priv,pub;
+    std::array<std::uint8_t,uc::security::kSignatureSize> sig{};
+    const std::vector<std::uint8_t> bytes(manifest.begin(),manifest.end());
+    return !manifest.empty() && uc::signing::WriteAll(root/"weapons.json",bytes.data(),bytes.size()) &&
+        uc::signing::GenerateKeyPair(priv,pub)==uc::security::Status::Ok &&
+        uc::signing::Sign(priv,bytes,sig)==uc::security::Status::Ok &&
+        uc::signing::WriteAll(root/"weapons.sig",sig.data(),sig.size()) &&
+        uc::signing::WriteAll(game/"fixture.public",pub.data(),pub.size());
+}
 inline bool create(const std::filesystem::path& game, const std::array<AssetBytes, 4>* custom = nullptr) {
     namespace fs=std::filesystem;
     // Refuse existing destinations; fixture generation never overwrites assets.

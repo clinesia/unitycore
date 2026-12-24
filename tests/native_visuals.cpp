@@ -27,7 +27,8 @@ int __cdecl close(void*,void*) {return 1;}
 int __cdecl find(void*,std::uint32_t,std::uint32_t*,std::uint32_t*) {return 1;}
 void* __cdecl readDict(void*) { auto p=new int; dictionaries[p]=true; return p;}
 void* __cdecl getDict(){return current;}
-void* __cdecl setDict(void* p){return current=p;}
+bool dictStuck=false; // simulates an engine that refuses to restore the current dictionary
+void* __cdecl setDict(void* p){if(!dictStuck)current=p;return current;}
 int __cdecl destroyDict(void* p){
     for (auto [c,v]:clumps) CHECK(c->dict!=p);
     CHECK(current!=p && dictionaries.erase(p)==1); delete static_cast<int*>(p); return 1;
@@ -40,6 +41,8 @@ Matrix* __cdecl ltm(void* p){return &static_cast<Clump*>(p)->matrix;}
 void* __cdecl transform(void* p,const Matrix* m,int mode){CHECK(mode==0);*ltm(p)=*m;return p;}
 void* __cdecl update(void* p){return p;}
 void* lookup(std::uint32_t h) noexcept{return h<3 && vehicles[h].live?&vehicles[h]:nullptr;}
+Entity peds[3];
+void* lookupPed(std::uint32_t h) noexcept{return h<3 && peds[h].live?&peds[h]:nullptr;}
 int model(void* p) noexcept{return static_cast<Entity*>(p)->model;}
 void* stock(void* p) noexcept{return &static_cast<Entity*>(p)->stock;}
 void reg(void* p,void** r) noexcept{static_cast<Entity*>(p)->ref=r;}
@@ -192,6 +195,292 @@ int wmain(){
         CHECK(faulty.draw(b,drawCaller,render)==b&&lastDraw==b);
         CHECK(router.faults()==0&&router.draw(a,drawCaller,render)==a&&lastDraw==cloneA); // other router unaffected
     }
+    {   // Combined sessions: the vehicle session (active above) and a weapon session behind one dispatch.
+        for(auto& p:peds){p=Entity{};p.model=355;}
+        ResidentBackend weaponBackend(ops,GetCurrentThreadId(),root/"UnityAssets");
+        LocalResolver weapons({lookupPed,model,stock,reg,has,unreg},GetCurrentThreadId(),355);
+        FixedCloneSet set;
+        CHECK(set.load(weaponBackend,1,*registry.find("variant_a"))==nullptr);
+        CHECK(set.load(weaponBackend,2,*registry.find("variant_b"))==nullptr);
+        CHECK(weapons.bind({1,1,1},0)&&weapons.bind({1,2,1},1)&&weapons.bind({1,3,1},2));
+        DrawRouter weaponRouter(weapons,weaponBackend,visuals,GetCurrentThreadId());
+        weaponRouter.configure({weaponDrawCaller,weaponLeftDrawCaller},&set);
+        weaponRouter.enable(eligible);
+        auto* wa=&peds[0].stock;auto* wc=&peds[2].stock;
+        SessionDispatch dispatch;
+        CHECK(!dispatch.any()&&!dispatch.route(Session::Vehicle,true));               // nothing attached: no routing
+        CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==a);
+        CHECK(dispatch.attach(Session::Vehicle,router)&&!dispatch.attach(Session::Vehicle,router));
+        DrawRouter overlapping(weapons,weaponBackend,visuals,GetCurrentThreadId());    // default vehicle call site
+        CHECK(!dispatch.attach(Session::Weapon,overlapping)&&!dispatch.attached(Session::Weapon)); // call sites must not overlap
+        CHECK(dispatch.attach(Session::Weapon,weaponRouter)&&dispatch.othersAttached(Session::Vehicle)&&dispatch.othersAttached(Session::Weapon));
+        // Attached but not routed: stock everywhere.
+        CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==a);
+        CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);
+        // Vehicle routed only: vehicle clone, weapon stock.
+        CHECK(dispatch.route(Session::Vehicle,true));
+        CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==cloneA);
+        CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);
+        // Both routed: each draw reaches only its own session.
+        CHECK(dispatch.route(Session::Weapon,true));
+        CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==cloneA);
+        CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw!=wa&&lastDraw!=cloneA);
+        auto* cloneWA=lastDraw;
+        CHECK(dispatch.draw(wa,weaponLeftDrawCaller,render)==wa&&lastDraw==cloneWA);
+        CHECK(dispatch.draw(wc,weaponDrawCaller,render)==wc&&lastDraw==wc);           // stock weapon ped
+        CHECK(dispatch.draw(c,drawCaller,render)==c&&lastDraw==c);                    // stock vehicle
+        CHECK(dispatch.draw(a,weaponDrawCaller,render)==a&&lastDraw==a);              // vehicle clump at a weapon site: stock
+        CHECK(dispatch.draw(wa,drawCaller,render)==wa&&lastDraw==wa);                 // weapon clump at the vehicle site: stock
+        CHECK(dispatch.draw(a,drawCaller+1,render)==a&&lastDraw==a);                  // other call sites: stock
+        // Weapon session stops: refused while routed; afterwards the vehicle session is untouched.
+        CHECK(!dispatch.detach(Session::Weapon));
+        CHECK(dispatch.route(Session::Weapon,false));
+        weaponRouter.disable();
+        CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);
+        CHECK(set.release(weaponBackend)&&weapons.clear()&&weaponBackend.empty());
+        CHECK(dispatch.detach(Session::Weapon)&&!dispatch.attached(Session::Weapon)&&dispatch.any());
+        CHECK(!dispatch.othersAttached(Session::Vehicle));                            // last session restores the entry
+        CHECK(dispatch.routed(Session::Vehicle)&&dispatch.draw(a,drawCaller,render)==a&&lastDraw==cloneA);
+        CHECK(visuals.state(1)==State::Active&&visuals.state(2)==State::Active&&!backend.empty());
+        // Repeated weapon activation next to the running vehicle session.
+        CHECK(set.load(weaponBackend,1,*registry.find("variant_a"))==nullptr&&set.load(weaponBackend,2,*registry.find("variant_b"))==nullptr);
+        CHECK(weapons.bind({1,1,1},0)&&weapons.bind({1,3,1},2));
+        weaponRouter.enable(eligible);
+        CHECK(dispatch.attach(Session::Weapon,weaponRouter)&&dispatch.route(Session::Weapon,true));
+        CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw!=wa&&lastDraw!=cloneA);
+        // Vehicle session stops first: the weapon session keeps routing and the gateway stays needed.
+        CHECK(dispatch.route(Session::Vehicle,false)&&dispatch.othersAttached(Session::Vehicle));
+        CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==a);
+        CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw!=wa);
+        CHECK(dispatch.detach(Session::Vehicle)&&dispatch.attached(Session::Weapon)&&!dispatch.othersAttached(Session::Weapon));
+        // Emergency switch: no session routes.
+        dispatch.routeNone();
+        CHECK(!dispatch.routed(Session::Weapon)&&dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);
+        CHECK(dispatch.draw(a,drawCaller,nullptr)==a);
+        weaponRouter.disable();
+        CHECK(dispatch.detach(Session::Weapon)&&!dispatch.any());
+        CHECK(set.release(weaponBackend)&&weapons.clear()&&weaponBackend.empty());
+        CHECK(router.draw(a,drawCaller,render)==a&&lastDraw==cloneA);                 // vehicle router itself unaffected
+    }
+    {   // Combined lifecycle orchestration (SessionLifecycle, as used by the prototype exports)
+        // over a simulated RpClumpRender entry, in every activation and shutdown order.
+        struct FakeEntry { bool patched=false, failInstall=false, failRestore=false, tampered=false; int installs=0, restores=0; };
+        const GatewayOps fakeOps{nullptr,
+            +[](void* u,bool& p) noexcept {auto& e=*static_cast<FakeEntry*>(u);p=false;if(e.failInstall||e.patched)return false;e.patched=true;++e.installs;p=true;return true;},
+            +[](void* u) noexcept {auto& e=*static_cast<FakeEntry*>(u);if(e.failRestore||!e.patched)return false;e.patched=false;++e.restores;return true;},
+            +[](void* u) noexcept {auto& e=*static_cast<FakeEntry*>(u);return e.patched&&!e.tampered;}};
+        auto withEntry=[&](FakeEntry& e){GatewayOps o=fakeOps;o.user=&e;return o;};
+        for (int scenario=0; scenario<4; ++scenario) {
+            const bool vehicleFirst=scenario<2, firstStopsFirst=(scenario%2)==0;
+            for(auto& p:peds){p=Entity{};p.model=355;}
+            ResidentBackend weaponBackend(ops,GetCurrentThreadId(),root/"UnityAssets");
+            LocalResolver weapons({lookupPed,model,stock,reg,has,unreg},GetCurrentThreadId(),355);
+            FixedCloneSet set;
+            CHECK(set.load(weaponBackend,1,*registry.find("variant_a"))==nullptr&&set.load(weaponBackend,2,*registry.find("variant_b"))==nullptr);
+            CHECK(weapons.bind({1,1,1},0)&&weapons.bind({1,2,1},1)&&weapons.bind({1,3,1},2));
+            DrawRouter weaponRouter(weapons,weaponBackend,visuals,GetCurrentThreadId());
+            weaponRouter.configure({weaponDrawCaller,weaponLeftDrawCaller},&set);
+            weaponRouter.enable(eligible);
+            DrawRouter vehicleRouter(resolver,backend,visuals,GetCurrentThreadId());
+            vehicleRouter.enable(eligible);
+            FakeEntry entry; SessionDispatch dispatch; SessionLifecycle life(dispatch,withEntry(entry));
+            auto* wa=&peds[0].stock;
+            auto vehicleCustom=[&]{return dispatch.draw(a,drawCaller,render)==a&&lastDraw==cloneA;};
+            auto vehicleStock=[&]{return dispatch.draw(a,drawCaller,render)==a&&lastDraw==a;};
+            auto weaponCustom=[&]{return dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw!=wa&&clumps.contains(static_cast<Clump*>(lastDraw));};
+            auto weaponStock=[&]{return dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa;};
+            auto routerOf=[&](Session s)->DrawRouter&{return s==Session::Vehicle?vehicleRouter:weaponRouter;};
+            auto teardown=[&](Session s){return [&,s]() noexcept {
+                routerOf(s).disable();
+                if(s==Session::Vehicle) return true; // vehicle visuals stay owned by the enclosing test
+                return set.release(weaponBackend)&&weapons.clear()&&weaponBackend.empty();};};
+            const Session first=vehicleFirst?Session::Vehicle:Session::Weapon;
+            const Session second=vehicleFirst?Session::Weapon:Session::Vehicle;
+            auto custom=[&](Session s){return s==Session::Vehicle?vehicleCustom():weaponCustom();};
+            auto plain=[&](Session s){return s==Session::Vehicle?vehicleStock():weaponStock();};
+            // First session: installs the gateway; only it renders custom.
+            CHECK(!life.enable(first));                                                   // not attached, no gateway
+            CHECK(dispatch.attach(first,routerOf(first)));
+            CHECK(!life.enable(first));                                                   // no gateway yet
+            CHECK(life.acquire()==GatewayAcquire::Installed&&life.installed()&&entry.installs==1&&entry.patched);
+            CHECK(life.enable(first)&&custom(first)&&plain(second));
+            // Second session: reuses the intact gateway without a second patch.
+            CHECK(dispatch.attach(second,routerOf(second)));
+            CHECK(life.acquire()==GatewayAcquire::Shared&&entry.installs==1);
+            CHECK(life.enable(second)&&custom(first)&&custom(second));
+            // Shutdown in the requested order: the entry stays patched until the last session stops.
+            const Session stopA=firstStopsFirst?first:second, stopB=firstStopsFirst?second:first;
+            CHECK(life.stop(stopA,teardown(stopA))&&!dispatch.attached(stopA));
+            CHECK(entry.patched&&entry.restores==0&&life.installed());
+            CHECK(plain(stopA)&&custom(stopB));                                           // remaining session unaffected
+            if(scenario==3){ // the last session's restore fails: it stays attached for a retry, routing off
+                entry.failRestore=true;
+                CHECK(!life.stop(stopB,teardown(stopB))&&dispatch.attached(stopB)&&!dispatch.routed(stopB));
+                CHECK(life.installed()&&entry.patched&&plain(stopB));
+                entry.failRestore=false;
+            }
+            CHECK(life.stop(stopB,teardown(stopB))&&!dispatch.any());
+            CHECK(!entry.patched&&entry.restores==1&&!life.installed());                  // final restoration
+            CHECK(vehicleStock()&&weaponStock());
+            // Repeated activation after a full shutdown installs a fresh patch.
+            CHECK(dispatch.attach(Session::Vehicle,vehicleRouter)&&life.acquire()==GatewayAcquire::Installed&&entry.installs==2);
+            vehicleRouter.enable(eligible);
+            CHECK(life.enable(Session::Vehicle)&&vehicleCustom());
+            CHECK(life.stop(Session::Vehicle,teardown(Session::Vehicle))&&entry.restores==2&&!entry.patched);
+            CHECK(clumps.contains(static_cast<Clump*>(cloneA))&&visuals.state(1)==State::Active);
+        }
+        {   // Combined Run 1 failure: host validation of the second session's Prepare while the
+            // first session's gateway is installed, in both activation orders.
+            struct Code { std::array<unsigned char,16> live{}; std::uintptr_t entry{}, hook{}; bool patched=false; };
+            const std::array<unsigned char,16> disk{0x8B,0x44,0x24,0x04,0x53,0x55,0x56,0x8B,0x74,0x24,0x14,0x57,0x85,0xF6,0x0F,0x84};
+            const GatewayOps codeOps{nullptr,
+                +[](void* u,bool& p) noexcept {auto& c=*static_cast<Code*>(u);p=false;if(c.patched)return false;
+                    const auto patch=gatewayPatch(c.hook,c.entry);std::copy(patch.begin(),patch.end(),c.live.begin());c.patched=p=true;return true;},
+                +[](void* u) noexcept {auto& c=*static_cast<Code*>(u);if(!c.patched)return false;
+                    std::copy(originalEntry.begin(),originalEntry.end(),c.live.begin());c.patched=false;return true;},
+                +[](void* u) noexcept {auto& c=*static_cast<Code*>(u);return c.patched&&gatewayTarget({c.live[0],c.live[1],c.live[2],c.live[3],c.live[4],c.live[5],c.live[6],c.live[7]},c.entry)==c.hook;}};
+            for (const Session first : {Session::Vehicle, Session::Weapon}) {
+                const Session second = first==Session::Vehicle?Session::Weapon:Session::Vehicle;
+                Code code; code.live=disk; code.entry=eu10.clumpRender; code.hook=0x10001000;
+                GatewayOps o=codeOps; o.user=&code;
+                SessionDispatch dispatch; SessionLifecycle life(dispatch,o);
+                FixedCloneSet none;
+                LocalResolver weapons({lookupPed,model,stock,reg,has,unreg},GetCurrentThreadId(),355);
+                DrawRouter vehicleRouter(resolver,backend,visuals,GetCurrentThreadId());
+                DrawRouter weaponRouter(weapons,backend,visuals,GetCurrentThreadId());
+                weaponRouter.configure({weaponDrawCaller,weaponLeftDrawCaller},&none);
+                auto routerOf=[&](Session s)->DrawRouter&{return s==Session::Vehicle?vehicleRouter:weaponRouter;};
+                // The host check each Prepare runs on the RpClumpRender span (own hook only while installed).
+                auto hostApproved=[&]{return entrySpanApproved(code.live,disk,code.entry,life.installed()?code.hook:0);};
+                CHECK(hostApproved());                                                   // first Prepare: pristine entry
+                CHECK(dispatch.attach(first,routerOf(first))&&life.acquire()==GatewayAcquire::Installed&&code.live!=disk);
+                // Previous behaviour (exact disk comparison only): the second Prepare was refused.
+                CHECK(!entrySpanApproved(code.live,disk,code.entry,0));
+                // Fixed: the exact own gateway patch is accepted for the second Prepare.
+                CHECK(hostApproved());
+                CHECK(dispatch.attach(second,routerOf(second))&&life.acquire()==GatewayAcquire::Shared);
+                // Still rejected while installed: foreign targets, altered patch bytes, altered code after the patch.
+                auto altered=code.live;
+                const auto foreign=gatewayPatch(code.hook+0x10,code.entry); std::copy(foreign.begin(),foreign.end(),altered.begin());
+                CHECK(!entrySpanApproved(altered,disk,code.entry,code.hook));
+                altered=code.live; altered[6]=0xCC; CHECK(!entrySpanApproved(altered,disk,code.entry,code.hook));
+                altered=code.live; altered[7]=0x00; CHECK(!entrySpanApproved(altered,disk,code.entry,code.hook));
+                altered=code.live; altered[12]^=0xFF; CHECK(!entrySpanApproved(altered,disk,code.entry,code.hook));
+                CHECK(!entrySpanApproved(code.live,disk,code.entry+0x50,code.hook));      // patch encoded for another entry (US vs EU)
+                auto otherDisk=disk; otherDisk[0]=0x55;                                   // unexpected original code
+                CHECK(!entrySpanApproved(code.live,otherDisk,code.entry,code.hook));
+                // Shutdown in reverse order: the entry stays patched (and approved) until the last stop.
+                CHECK(life.stop(second,[]() noexcept {return true;})&&life.installed()&&hostApproved());
+                CHECK(life.stop(first,[]() noexcept {return true;})&&!life.installed()&&code.live==disk);
+                // After the final restore the own patch is no longer acceptable.
+                const auto own=gatewayPatch(code.hook,code.entry); altered=disk; std::copy(own.begin(),own.end(),altered.begin());
+                CHECK(!entrySpanApproved(altered,disk,code.entry,life.installed()?code.hook:0)&&hostApproved());
+            }
+        }
+        {   // Uncertain gateway integrity: a session Prepare fails closed before any allocation,
+            // in both activation orders, and normal coexistence is unaffected.
+            struct Entry { bool patched=false, uncertain=false, tampered=false, failRestore=false; int allocations=0; };
+            const GatewayOps uOps{nullptr,
+                +[](void* u,bool& p) noexcept {auto& e=*static_cast<Entry*>(u);p=false;if(e.patched)return false;e.patched=p=true;return !e.uncertain;},
+                +[](void* u) noexcept {auto& e=*static_cast<Entry*>(u);if(e.failRestore||!e.patched)return false;e.patched=false;return true;},
+                +[](void* u) noexcept {auto& e=*static_cast<Entry*>(u);return e.patched&&!e.tampered&&!e.uncertain;},
+                +[](void* u) noexcept {return static_cast<Entry*>(u)->uncertain;}};
+            for (const Session first : {Session::Vehicle, Session::Weapon}) {
+                const Session second = first==Session::Vehicle?Session::Weapon:Session::Vehicle;
+                Entry entry; GatewayOps o=uOps; o.user=&entry;
+                SessionDispatch dispatch; SessionLifecycle life(dispatch,o);
+                DrawRouter vehicleRouter(resolver,backend,visuals,GetCurrentThreadId());
+                FixedCloneSet none;
+                LocalResolver weapons({lookupPed,model,stock,reg,has,unreg},GetCurrentThreadId(),355);
+                DrawRouter weaponRouter(weapons,backend,visuals,GetCurrentThreadId());
+                weaponRouter.configure({weaponDrawCaller,weaponLeftDrawCaller},&none);
+                auto routerOf=[&](Session s)->DrawRouter&{return s==Session::Vehicle?vehicleRouter:weaponRouter;};
+                // The export pattern: the gate runs first; only an allowed Prepare allocates.
+                auto prepare=[&]{if(!life.prepareAllowed())return false;++entry.allocations;return true;};
+                CHECK(prepare()&&entry.allocations==1);                                   // pristine entry
+                CHECK(dispatch.attach(first,routerOf(first))&&life.acquire()==GatewayAcquire::Installed&&life.enable(first));
+                CHECK(prepare()&&entry.allocations==2);                                   // normal coexistence: intact own gateway
+                CHECK(dispatch.attach(second,routerOf(second))&&life.acquire()==GatewayAcquire::Shared&&life.enable(second));
+                // Foreign change of the entry while installed: refused before allocation.
+                entry.tampered=true; CHECK(!prepare()&&entry.allocations==2); entry.tampered=false;
+                // A patch/restore left the entry unproven: refused before allocation, nothing reallocated.
+                entry.uncertain=true; CHECK(!prepare()&&entry.allocations==2);
+                CHECK(!life.enable(first));                                               // enable uses intact(): uncertain is not intact
+                entry.uncertain=false; CHECK(prepare()&&entry.allocations==3);            // proven again: allowed
+                CHECK(life.stop(second,[]() noexcept {return true;})&&life.stop(first,[]() noexcept {return true;})&&!entry.patched);
+                // Uncertain after the final restore (no gateway installed): still refused.
+                entry.uncertain=true; CHECK(!prepare()&&entry.allocations==3);
+                entry.uncertain=false; CHECK(prepare()&&entry.allocations==4);
+            }
+            {   // The install itself leaves the patch uncertain: the lifecycle records it as installed,
+                // refuses to enable, refuses a later Prepare, and still restores on stop.
+                Entry entry; entry.uncertain=true; GatewayOps o=uOps; o.user=&entry;
+                SessionDispatch dispatch; SessionLifecycle life(dispatch,o);
+                DrawRouter vehicleRouter(resolver,backend,visuals,GetCurrentThreadId());
+                CHECK(dispatch.attach(Session::Vehicle,vehicleRouter));
+                CHECK(life.acquire()==GatewayAcquire::Failed&&life.installed()&&entry.patched);
+                CHECK(!life.enable(Session::Vehicle)&&!dispatch.routed(Session::Vehicle));
+                CHECK(!life.prepareAllowed());
+                entry.uncertain=false;                                                    // proven again before cleanup
+                CHECK(life.stop(Session::Vehicle,[]() noexcept {return true;})&&!entry.patched&&life.prepareAllowed());
+            }
+            {   // No uncertainty callback (optional): behaviour is unchanged for existing interfaces.
+                const GatewayOps plain{nullptr,uOps.install,uOps.restore,uOps.intact};
+                Entry entry; GatewayOps o=plain; o.user=&entry;
+                SessionDispatch dispatch; SessionLifecycle life(dispatch,o);
+                CHECK(life.prepareAllowed());
+            }
+        }
+        {   // Gateway refusals: install failure, foreign change of the shared entry.
+            FakeEntry entry; SessionDispatch dispatch; SessionLifecycle life(dispatch,withEntry(entry));
+            DrawRouter vehicleRouter(resolver,backend,visuals,GetCurrentThreadId());
+            vehicleRouter.enable(eligible);
+            CHECK(dispatch.attach(Session::Vehicle,vehicleRouter));
+            entry.failInstall=true;
+            CHECK(life.acquire()==GatewayAcquire::Failed&&!life.installed()&&!life.enable(Session::Vehicle));
+            entry.failInstall=false;
+            CHECK(life.acquire()==GatewayAcquire::Installed&&life.enable(Session::Vehicle));
+            entry.tampered=true;                                                          // another hook replaced the entry
+            CHECK(life.acquire()==GatewayAcquire::Failed&&!life.enable(Session::Vehicle));
+            entry.tampered=false;
+            CHECK(life.stop(Session::Vehicle,[]() noexcept {return true;})&&!entry.patched);
+        }
+        {   // Shared texture dictionary fault with both sessions active: no session renders custom again.
+            for(auto& p:peds){p=Entity{};p.model=355;}
+            ResidentBackend weaponBackend(ops,GetCurrentThreadId(),root/"UnityAssets");
+            LocalResolver weapons({lookupPed,model,stock,reg,has,unreg},GetCurrentThreadId(),355);
+            FixedCloneSet set;
+            CHECK(set.load(weaponBackend,1,*registry.find("variant_a"))==nullptr&&set.load(weaponBackend,2,*registry.find("variant_b"))==nullptr);
+            CHECK(weapons.bind({1,1,1},0)&&weapons.bind({1,3,1},2));
+            DrawRouter weaponRouter(weapons,weaponBackend,visuals,GetCurrentThreadId());
+            weaponRouter.configure({weaponDrawCaller,weaponLeftDrawCaller},&set);
+            weaponRouter.enable(eligible);
+            DrawRouter vehicleRouter(resolver,backend,visuals,GetCurrentThreadId());
+            vehicleRouter.enable(eligible);
+            FakeEntry entry; SessionDispatch dispatch; SessionLifecycle life(dispatch,withEntry(entry));
+            CHECK(dispatch.attach(Session::Vehicle,vehicleRouter)&&life.acquire()==GatewayAcquire::Installed&&life.enable(Session::Vehicle));
+            CHECK(dispatch.attach(Session::Weapon,weaponRouter)&&life.acquire()==GatewayAcquire::Shared&&life.enable(Session::Weapon));
+            auto* wa=&peds[0].stock;
+            CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw!=wa&&!dispatch.sharedFault());
+            CHECK(current==nullptr);
+            dictStuck=true;                                                               // the vehicle clone draw cannot restore the dictionary
+            CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==cloneA);
+            CHECK(current==&changedDictionary&&(vehicleRouter.faults()&faultDictionary));
+            CHECK(dispatch.sharedFault()&&!dispatch.routed(Session::Vehicle)&&!dispatch.routed(Session::Weapon));
+            CHECK(weaponRouter.faults()==0);                                              // the weapon router itself is healthy...
+            CHECK(dispatch.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);          // ...but no longer renders custom
+            CHECK(dispatch.draw(a,drawCaller,render)==a&&lastDraw==a);
+            CHECK(!life.enable(Session::Weapon)&&!life.enable(Session::Vehicle));         // re-enable refused (sticky)
+            CHECK(!dispatch.route(Session::Weapon,true)&&!dispatch.route(Session::Vehicle,true));
+            dictStuck=false; current=nullptr;                                             // the engine state recovers
+            CHECK(!life.enable(Session::Weapon)&&dispatch.sharedFault());                 // still refused for this process
+            // Safe stop of both sessions: resources released, entry restored by the last session.
+            CHECK(life.stop(Session::Weapon,[&]() noexcept {weaponRouter.disable();return set.release(weaponBackend)&&weapons.clear()&&weaponBackend.empty();}));
+            CHECK(entry.patched&&life.stop(Session::Vehicle,[&]() noexcept {vehicleRouter.disable();return true;}));
+            CHECK(!entry.patched&&entry.restores==1&&!dispatch.any());
+            CHECK(router.faults()==0&&router.draw(a,drawCaller,render)==a&&lastDraw==cloneA); // independent router state untouched
+        }
+    }
     std::thread wrong([&] {
         CHECK(!backend.beginLoad(*registry.find("variant_a"),99));
         CHECK(!resolver.resolve({1,1,1}));
@@ -205,6 +494,162 @@ int wmain(){
     CHECK(backend.empty()&&clumps.empty()&&dictionaries.empty());
     CHECK(backend.beginLoad(*registry.find("variant_a"),77));backend.cancelAll();
     CHECK(backend.empty()&&clumps.empty()&&dictionaries.empty());
+    {   // Weapon prototype: per-ped weapon clones at the two weapon draw call sites only.
+        for(auto& p:peds){p=Entity{};p.model=355;}
+        ResidentBackend weaponBackend(ops,GetCurrentThreadId(),root/"UnityAssets");
+        LocalResolver weapons({lookupPed,model,stock,reg,has,unreg},GetCurrentThreadId(),355);
+        FixedCloneSet set;
+        unity::VehicleAsset unverified=*registry.find("variant_a"); unverified.verified_files.reset();
+        CHECK(std::string_view(set.load(weaponBackend,1,unverified))=="load_rejected"&&set.empty());
+        CHECK(set.load(weaponBackend,1,*registry.find("variant_a"))==nullptr);
+        CHECK(set.load(weaponBackend,2,*registry.find("variant_b"))==nullptr);
+        CHECK(std::string_view(set.load(weaponBackend,2,*registry.find("variant_b")))=="clone_id_duplicate");
+        CHECK(std::string_view(set.load(weaponBackend,0,*registry.find("variant_b")))=="clone_id_invalid");
+        CHECK(set.drawSelection(1)&&set.drawSelection(2)&&!set.drawSelection(3)&&!set.drawSelection(0)&&*set.drawSelection(1)!=*set.drawSelection(2));
+        CHECK(clumps.size()==4&&dictionaries.size()==2);
+        peds[1].model=356; CHECK(!weapons.bind({1,2,1},1)); peds[1].model=355; // must hold the base weapon
+        CHECK(weapons.bind({1,1,1},0)&&weapons.bind({1,2,1},1)&&weapons.bind({1,3,1},2));
+        DrawRouter weaponRouter(weapons,weaponBackend,visuals,GetCurrentThreadId());
+        weaponRouter.configure({weaponDrawCaller,weaponLeftDrawCaller},&set);
+        weaponRouter.enable(eligible);
+        auto* wa=&peds[0].stock;auto* wb=&peds[1].stock;auto* wc=&peds[2].stock;
+        wa->matrix.pos[0]=3; wb->matrix.pos[0]=5;
+        CHECK(weaponRouter.draw(wa,weaponDrawCaller,render)==wa&&lastDraw!=wa&&drawnX==3&&current==nullptr);
+        auto* cloneWA=lastDraw;
+        CHECK(clumps.contains(static_cast<Clump*>(cloneWA))&&ltm(cloneWA)->pos[0]==0); // clone root restored after the draw
+        wa->matrix.pos[0]=-3; // dual-wield left hand: same weapon object, mirrored hand matrix
+        CHECK(weaponRouter.draw(wa,weaponLeftDrawCaller,render)==wa&&lastDraw==cloneWA&&drawnX==-3);
+        CHECK(weaponRouter.draw(wb,weaponDrawCaller,render)==wb&&lastDraw!=wb&&lastDraw!=cloneWA&&drawnX==5);
+        CHECK(weaponRouter.draw(wc,weaponDrawCaller,render)==wc&&lastDraw==wc);         // stock weapon
+        CHECK(weaponRouter.draw(wa,drawCaller,render)==wa&&lastDraw==wa);               // vehicle call site: stock
+        CHECK(weaponRouter.draw(wa,weaponDrawCaller+1,render)==wa&&lastDraw==wa);       // any other call site: stock
+        CHECK(router.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);               // vehicle router ignores weapon draws
+        peds[0].model=-1; // switched weapon (or unarmed): stock path
+        CHECK(weaponRouter.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);
+        peds[0].model=355; // switched back: the same session clone again
+        CHECK(weaponRouter.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==cloneWA);
+        CHECK(weaponRouter.draw(wb,weaponDrawCaller,render)==wb&&lastDraw!=wb);
+        *peds[1].ref=nullptr;peds[1].ref=nullptr; // ped deleted: the engine cleared the reference
+        CHECK(weaponRouter.draw(wb,weaponDrawCaller,render)==wb&&lastDraw==wb);
+        peds[1].live=false;
+        CHECK(weaponRouter.faults()==0);
+        weaponRouter.disable();
+        CHECK(weaponRouter.draw(wa,weaponDrawCaller,render)==wa&&lastDraw==wa);
+        CHECK(set.release(weaponBackend)&&set.empty()&&!set.drawSelection(1));
+        CHECK(weapons.clear()&&weaponBackend.empty()&&clumps.empty()&&dictionaries.empty());
+        static_assert(weaponDrawCaller==0x73308C&&weaponLeftDrawCaller==0x73311E&&weaponDrawCall+5==weaponDrawCaller&&weaponLeftDrawCall+5==weaponLeftDrawCaller);
+        static_assert(pedPoolPointer==0xB74490&&getPed==0x54FF90&&pedWeaponObject==0x4F4&&pedWeaponModel==0x740&&renderWeaponPeds==0x732F30);
+        static_assert(script::CreateChar==0x009A&&script::SetCharHeading==0x0173&&script::GiveWeaponToChar==0x01B2&&
+            script::SetCurrentCharWeapon==0x01B9&&script::MarkCharAsNoLongerNeeded==0x01C2);
+        script::Code give(script::GiveWeaponToChar);
+        give.integer(5).integer(30).integer(120);
+        const unsigned char expectedGive[]={0xB2,0x01, 0x01,5,0,0,0, 0x01,30,0,0,0, 0x01,120,0,0,0};
+        CHECK(give.ok()&&give.size()==sizeof(expectedGive)&&!std::memcmp(give.data(),expectedGive,sizeof(expectedGive)));
+    }
+    {   // Test-ped ownership: a failed release keeps tracking, can be retried, and blocks creation.
+        script::OwnedHandles<2> owned;
+        std::map<std::uint32_t,bool> live{{0x101,true},{0x202,true}};
+        auto alive=[&](std::uint32_t h){auto it=live.find(h);return it!=live.end()&&it->second;};
+        bool failRelease=true; int calls=0;
+        auto release=[&](std::uint32_t h){++calls;if(failRelease&&h==0x202)return false;live[h]=false;return true;};
+        static_assert(script::OwnedHandles<2>::size()==2);
+        CHECK(owned.empty()&&!owned.cleanupPending());
+        auto none=owned.release(alive,release);
+        CHECK(none.clean()&&none.released==0&&none.gone==0&&calls==0&&!owned.cleanupPending());
+        owned.set(0,0x101); owned.set(1,0x202);
+        CHECK(!owned.empty());
+        // Partial failure: the failed handle stays owned and cleanup is pending.
+        auto first=owned.release(alive,release);
+        CHECK(!first.clean()&&first.released==1&&first.failed==1&&first.gone==0&&calls==2);
+        CHECK(owned[0]==0&&owned[1]==0x202&&!owned.empty()&&owned.cleanupPending());
+        // Pruning does not forget a ped that still exists, so creation stays blocked.
+        owned.prune(alive);
+        CHECK(owned[1]==0x202&&owned.cleanupPending());
+        // Retry still failing: nothing is forgotten, the released handle is not touched again.
+        auto again=owned.release(alive,release);
+        CHECK(!again.clean()&&again.failed==1&&again.released==0&&calls==3&&owned[1]==0x202&&owned.cleanupPending());
+        // Retry succeeding: ownership resolves and cleanup is no longer pending.
+        failRelease=false;
+        auto retry=owned.release(alive,release);
+        CHECK(retry.clean()&&retry.released==1&&calls==4&&owned.empty()&&!owned.cleanupPending());
+        // A ped the game deleted after a failed release is forgotten without a release call.
+        owned.set(0,0x303); live[0x303]=true; failRelease=true;
+        auto release303=[&](std::uint32_t){++calls;return false;};
+        CHECK(!owned.release(alive,release303).clean()&&owned.cleanupPending()&&calls==5);
+        live[0x303]=false;
+        owned.prune(alive);
+        CHECK(owned.empty()&&!owned.cleanupPending());
+        owned.set(1,0x404);
+        auto gone=owned.release(alive,release);
+        CHECK(gone.clean()&&gone.gone==1&&gone.released==0&&calls==5&&owned.empty()&&!owned.cleanupPending());
+        // Successful release of both peds in one pass.
+        owned.set(0,0x505); owned.set(1,0x606); live[0x505]=live[0x606]=true; failRelease=false;
+        auto both=owned.release(alive,release);
+        CHECK(both.clean()&&both.released==2&&calls==7&&owned.empty()&&!owned.cleanupPending());
+    }
+    {   // Test-vehicle ownership: three cars, alive only while the handle resolves to model 560.
+        script::OwnedHandles<3> cars;
+        std::map<std::uint32_t,int> models{{0x1100,560},{0x1200,560},{0x1300,560}};
+        auto alive=[&](std::uint32_t h){auto it=models.find(h);return it!=models.end()&&it->second==560;};
+        std::map<std::uint32_t,bool> failing{{0x1200,true}}; int calls=0;
+        auto release=[&](std::uint32_t h){++calls;if(failing[h])return false;models.erase(h);return true;};
+        static_assert(script::OwnedHandles<3>::size()==3);
+        cars.set(0,0x1100); cars.set(1,0x1200); cars.set(2,0x1300);
+        // Duplicate protection: a spawn sees owned cars after pruning and must refuse.
+        cars.prune(alive); CHECK(!cars.empty()&&!cars.cleanupPending());
+        // One release fails: only that car stays owned, cleanup pending, a new spawn stays refused.
+        auto first=cars.release(alive,release);
+        CHECK(!first.clean()&&first.released==2&&first.failed==1&&calls==3);
+        CHECK(cars[0]==0&&cars[1]==0x1200&&cars[2]==0&&cars.cleanupPending());
+        cars.prune(alive); CHECK(!cars.empty()&&cars.cleanupPending());
+        // Retry fails again without touching released cars, then succeeds.
+        CHECK(!cars.release(alive,release).clean()&&calls==4&&cars[1]==0x1200);
+        failing[0x1200]=false;
+        auto retry=cars.release(alive,release);
+        CHECK(retry.clean()&&retry.released==1&&calls==5&&cars.empty()&&!cars.cleanupPending());
+        // The slot now holds another model (handle reused by a different vehicle): gone, never released.
+        cars.set(2,0x1400); models[0x1400]=411;
+        auto reused=cars.release(alive,release);
+        CHECK(reused.clean()&&reused.gone==1&&reused.released==0&&calls==5&&cars.empty());
+        // Failed car destroyed by the game: pruned, pending clears, spawning is allowed again.
+        cars.set(0,0x1500); models[0x1500]=560; failing[0x1500]=true;
+        CHECK(!cars.release(alive,release).clean()&&cars.cleanupPending()&&calls==6);
+        models.erase(0x1500); cars.prune(alive);
+        CHECK(cars.empty()&&!cars.cleanupPending());
+    }
+    {   // Uncertain entity state (pool or entity unreadable): ownership is kept, never released blind.
+        using script::EntityState;
+        script::OwnedHandles<3> cars;
+        std::map<std::uint32_t,EntityState> state{{0x2100,EntityState::Present},{0x2200,EntityState::Unknown},{0x2300,EntityState::Present}};
+        auto probe=[&](std::uint32_t h){return state.at(h);};
+        int calls=0;
+        auto release=[&](std::uint32_t h){++calls;state[h]=EntityState::Removed;return true;};
+        cars.set(0,0x2100); cars.set(1,0x2200); cars.set(2,0x2300);
+        // Prune keeps the unknown car and reports it: a spawn must be refused.
+        CHECK(cars.prune(probe)==1&&cars[1]==0x2200&&!cars.empty());
+        auto first=cars.release(probe,release);
+        CHECK(!first.clean()&&first.released==2&&first.uncertain==1&&first.failed==0&&first.gone==0&&calls==2);
+        CHECK(cars[0]==0&&cars[1]==0x2200&&cars[2]==0&&cars.cleanupPending());     // no release call on the unknown car
+        // Still unreadable on retry: kept, still pending, still no blind release.
+        CHECK(!cars.release(probe,release).clean()&&calls==2&&cars[1]==0x2200&&cars.cleanupPending());
+        CHECK(cars.prune(probe)==1&&cars.cleanupPending());
+        // Readable again and present: the retry releases it and cleanup resolves.
+        state[0x2200]=EntityState::Present;
+        auto retry=cars.release(probe,release);
+        CHECK(retry.clean()&&retry.released==1&&calls==3&&cars.empty()&&!cars.cleanupPending());
+        // Readable again and confirmed removed: forgotten without a release call.
+        cars.set(0,0x2400); state[0x2400]=EntityState::Unknown;
+        CHECK(!cars.release(probe,release).clean()&&cars.cleanupPending()&&calls==3);
+        state[0x2400]=EntityState::Removed;
+        CHECK(cars.prune(probe)==0&&cars.empty()&&!cars.cleanupPending());
+        // A failed release and an unknown car together stay pending until both resolve.
+        cars.set(0,0x2500); cars.set(1,0x2600); state[0x2500]=EntityState::Present; state[0x2600]=EntityState::Unknown;
+        auto failing=[&](std::uint32_t){++calls;return false;};
+        auto mixed=cars.release(probe,failing);
+        CHECK(mixed.failed==1&&mixed.uncertain==1&&!mixed.clean()&&calls==4&&!cars.empty()&&cars.cleanupPending());
+        state[0x2600]=EntityState::Present;
+        CHECK(cars.release(probe,release).clean()&&calls==6&&cars.empty()&&!cars.cleanupPending());
+    }
     const auto patch=gatewayPatch(drawEntry+0x100,drawEntry);
     CHECK(patch[0]==0xE9&&patch[1]==0xFB&&patch[2]==0&&patch[5]==0x90&&patch[6]==0x90&&patch[7]==originalEntry[7]);
     const auto euPatch=gatewayPatch(eu10.clumpRender+0x100,eu10.clumpRender);

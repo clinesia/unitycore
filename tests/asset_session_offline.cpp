@@ -1,5 +1,7 @@
 #include "protocol_v2_fixture.h"
 #include "uc_signing.h"
+#include "native_assignment_plan.h"
+#include <map>
 #include <sddl.h>
 #include <optional>
 
@@ -82,16 +84,16 @@ struct Consumer : IMockAssignmentConsumer {
 void appendCatalog(Buffer& bytes, Catalog catalog) {
     append(bytes,catalog.id); put(bytes,catalog.revision,4); append(bytes,catalog.digest);
 }
-struct Scenario {
+template<class Mock> struct BasicScenario {
     Package& pkg;
-    Consumer mock;
+    Mock mock;
     AssetProtocolAdapter adapter{mock};
     AssetSession session;
     Id wireSession{}, clientNonce{}, serverNonce{};
     std::uint64_t cseq{}, sseq{};
     std::uint64_t caps{known};
     Catalog remote{};
-    explicit Scenario(Package& p, Client kind = Client::EnhancedPC, std::optional<ServerTrust> trust = std::nullopt)
+    explicit BasicScenario(Package& p, Client kind = Client::EnhancedPC, std::optional<ServerTrust> trust = std::nullopt)
         : pkg(p), session(adapter,kind,trust.value_or(p.trust)) {
         require(adapter.initialize(pkg.store(),pkg.package), "inspect verified checkpoint");
         remote = adapter.catalog();
@@ -157,6 +159,7 @@ struct Scenario {
         for (unsigned i = 1; i <= n; ++i) require(session.visible({i,1}), "visible after snapshot");
     }
 };
+using Scenario = BasicScenario<Consumer>;
 void authentication(Package& p) {
     // Every mutation is made to the synthetic signed transcript, independently
     // of the decoder's construction of the verification input.
@@ -395,6 +398,68 @@ void additionalContracts(Package& p) {
     }
 }
 }
+// Development server integration: authenticated v2 session -> verified catalog ->
+// accepted coordinator snapshot -> native binding plan, gated by session visibility.
+struct SessionGate : unity::integration::VisibilityGate {
+    const AssetSession& session;
+    explicit SessionGate(const AssetSession& s) : session(s) {}
+    bool visible(EntityIdentity e) const noexcept override { return session.visible(e); }
+};
+struct DevResolver : unity::integration::SubjectResolver {
+    std::map<std::uint64_t, unity::integration::LocalSubject> subjects;
+    std::optional<unity::integration::LocalSubject> resolve(EntityIdentity e) const noexcept override {
+        const auto it = subjects.find(e.id);
+        return it == subjects.end() ? std::nullopt : std::optional<unity::integration::LocalSubject>(it->second);
+    }
+};
+void nativeBridge(Package& p) {
+    using unity::integration::Outcome;
+    using unity::integration::AssetKind;
+    BasicScenario<unity::integration::NativeAssignmentBridge> s(p);
+    const auto inspected = p.store().inspect(p.package);
+    require(inspected.manifest.has_value(), "verified manifest for the native catalog");
+    const auto catalog = unity::integration::vehicleCatalog(*inspected.manifest, s.adapter.catalog().revision);
+    require(catalog.size() == 2 && s.mock.setCatalog(catalog), "native catalog from the verified package");
+    SessionGate gate(s.session);
+    DevResolver resolver;
+    for (std::uint64_t e = 1; e <= 3; ++e) resolver.subjects[e] = {static_cast<std::uint32_t>(0x1000 + e), AssetKind::Vehicle, 560};
+    auto outcome = [&](const unity::integration::NativePlan& plan, std::uint64_t e) {
+        for (std::size_t i = 0; i < plan.count; ++i) if (plan.entries[i].entity.id == e) return plan.entries[i].outcome;
+        throw std::runtime_error("entity missing from plan");
+    };
+    require(s.mock.plan(gate,resolver).custom(AssetKind::Vehicle) == 0, "stock before any session");
+    s.ready();
+    s.expect(Kind::Begin,countBody(4));
+    s.expect(Kind::Assign,eventBody(1,1,1));
+    s.expect(Kind::Assign,eventBody(2,1,1,1,"other"));
+    s.expect(Kind::Assign,eventBody(3,1,1,1,"other"));
+    s.expect(Kind::Assign,eventBody(4,1,1));                                    // no local entity bound
+    {
+        const auto plan = s.mock.plan(gate,resolver);
+        require(plan.count == 4 && plan.custom(AssetKind::Vehicle) == 0 && outcome(plan,1) == Outcome::NotVisible,
+            "stock while reconciling");
+    }
+    s.expect(Kind::End,countBody(4));
+    {
+        const auto plan = s.mock.plan(gate,resolver);
+        require(outcome(plan,1) == Outcome::Custom && outcome(plan,2) == Outcome::Custom &&
+            outcome(plan,3) == Outcome::Capacity && outcome(plan,4) == Outcome::Unresolved, "plan after reconciliation");
+        require(plan.slots[0][0].handle == 0x1001 && std::string_view(s.mock.assetId(plan.slots[0][0].asset)) == "synthetic_asset" &&
+            plan.slots[0][1].handle == 0x1002 && std::string_view(s.mock.assetId(plan.slots[0][1].asset)) == "other", "slot bindings");
+    }
+    const auto before = s.mock.revision();
+    s.expect(Kind::Remove,Bytes(eventBody(1,1,2)).first(24));                  // server removes entity 1
+    require(s.mock.revision() == before + 1, "removal republished");
+    {
+        const auto plan = s.mock.plan(gate,resolver);
+        require(plan.count == 3 && outcome(plan,2) == Outcome::Custom && outcome(plan,3) == Outcome::Custom &&
+            plan.slots[0][0].handle == 0x1002 && plan.slots[0][1].handle == 0x1003, "freed slot reused");
+    }
+    s.expect(Kind::Assign,eventBody(5,1,1,1,"unknown_asset"),Error::UnknownAsset); // rejected by the coordinator, never planned
+    require(s.mock.plan(gate,resolver).count == 3, "rejected assignment not published");
+    s.session.carrierLost();                                                    // link lost: immediate stock
+    require(s.mock.plan(gate,resolver).custom(AssetKind::Vehicle) == 0, "stock after carrier loss");
+}
 int main() {
     const auto root = fs::temp_directory_path() / (L"uc-v2-" + std::to_wstring(GetCurrentProcessId()) +
         L"-" + std::to_wstring(GetTickCount64()));
@@ -402,6 +467,7 @@ int main() {
         {
             Package p(root);
             authentication(p); catalogAndLifecycle(p); assignmentsAndReconnect(p); snapshotsAndLimits(p); additionalContracts(p);
+            nativeBridge(p);
             const auto persisted = p.store().read();
             require(persisted.record && persisted.record->checkpoint == p.policy.authority, "inspection leaves trusted checkpoint unchanged");
         }

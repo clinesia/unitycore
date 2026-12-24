@@ -104,14 +104,52 @@ bool ResidentBackend::empty() const noexcept {
     return healthy_;
 }
 
+const char* FixedCloneSet::load(ResidentBackend& backend, std::uint16_t id, const VehicleAsset& asset) noexcept {
+    if (!id || !next_) return "clone_id_invalid";
+    for (const auto& e : entries_) if (e.id == id) return "clone_id_duplicate";
+    auto slot = std::find_if(entries_.begin(), entries_.end(), [](const auto& e) { return !e.id; });
+    if (slot == entries_.end()) return "clone_capacity";
+    const auto ticket = next_++;
+    // The backend prepares (verified read, native validation) and makes the
+    // template resident synchronously inside beginLoad, on this owner thread.
+    if (!backend.beginLoad(asset, ticket)) return "load_rejected";
+    const auto notified = backend.poll();
+    const auto result = backend.takeResult(ticket);
+    if (!notified || *notified != ticket || !result) return "load_not_completed";
+    if (!*result) return "load_failed";
+    const auto owner = **result;
+    const auto clone = backend.clone(owner);
+    if (!clone) {
+        backend.releaseTemplate(owner);
+        return "clone_failed";
+    }
+    *slot = {id, owner, *clone};
+    return nullptr;
+}
+std::optional<CloneId> FixedCloneSet::drawSelection(std::uint16_t id) noexcept {
+    for (const auto& e : entries_) if (id && e.id == id) return e.clone;
+    return {};
+}
+bool FixedCloneSet::release(ResidentBackend& backend) noexcept {
+    for (auto& e : entries_) if (e.id) {
+        backend.destroyClone(e.clone);
+        backend.releaseTemplate(e.owner);
+        e = {};
+    }
+    return backend.empty();
+}
+bool FixedCloneSet::empty() const noexcept {
+    return std::none_of(entries_.begin(), entries_.end(), [](const auto& e) { return e.id != 0; });
+}
+
 bool LocalResolver::valid(Binding& b) noexcept {
     return b.reference && b.reference == b.original && ops_.lookup(b.handle) == b.reference &&
-        ops_.hasRef(b.reference, &b.reference) == 1 && ops_.model(b.reference) == 560;
+        ops_.hasRef(b.reference, &b.reference) == 1 && ops_.model(b.reference) == model_;
 }
 bool LocalResolver::bind(const VehicleKey& key, std::uint32_t handle) noexcept {
     if (GetCurrentThreadId() != thread_ || !key.session || !key.generation || !nextLife_) return false;
     auto* entity = ops_.lookup(handle);
-    if (!entity || ops_.model(entity) != 560) return false;
+    if (!entity || ops_.model(entity) != model_) return false;
     for (auto& b : bindings_) if (b.key.session && (b.key.vehicleId == key.vehicleId || b.original == entity)) return false;
     for (auto& b : bindings_) if (!b.key.session) {
         b = {key, handle, nextLife_++, entity, entity};
@@ -126,7 +164,7 @@ bool LocalResolver::bind(const VehicleKey& key, std::uint32_t handle) noexcept {
 }
 std::optional<LocalEntity> LocalResolver::resolve(const VehicleKey& key) noexcept {
     if (GetCurrentThreadId() != thread_) return {};
-    for (auto& b : bindings_) if (b.key == key && valid(b)) return LocalEntity{b.handle, b.lifetime, 560, key};
+    for (auto& b : bindings_) if (b.key == key && valid(b)) return LocalEntity{b.handle, b.lifetime, static_cast<std::uint16_t>(model_), key};
     return {};
 }
 void* LocalResolver::entity(const VehicleKey& key) noexcept {
@@ -175,6 +213,14 @@ std::uintptr_t gatewayTarget(const std::array<unsigned char, 8>& patch, std::uin
     return static_cast<std::uintptr_t>(static_cast<std::uint32_t>(entry + 5 + displacement));
 }
 
+bool entrySpanApproved(const std::array<unsigned char, 16>& live, const std::array<unsigned char, 16>& disk,
+    std::uintptr_t entry, std::uintptr_t hook) noexcept {
+    if (live == disk) return true;
+    if (!hook || !std::equal(originalEntry.begin(), originalEntry.end(), disk.begin())) return false;
+    const auto patch = gatewayPatch(hook, entry);
+    if (gatewayTarget(patch, entry) != hook) return false;
+    return std::equal(patch.begin(), patch.end(), live.begin()) && std::equal(live.begin() + 8, live.end(), disk.begin() + 8);
+}
 static bool finite(const Matrix& m) noexcept {
     for (const auto* v : {m.right, m.up, m.at, m.pos})
         for (int i = 0; i < 3; ++i) if (!std::isfinite(v[i])) return false;
@@ -261,11 +307,11 @@ bool mirroredWheel(const Matrix& stock, const Matrix& rest, float lateral, float
 }
 void* DrawRouter::draw(void* stock, std::uintptr_t caller, Render original) noexcept {
     if (!original) return stock;
-    if (GetCurrentThreadId() != thread_ || caller != drawCaller || !eligible_ ||
+    if (GetCurrentThreadId() != thread_ || (caller != callers_[0] && caller != callers_[1]) || !eligible_ ||
         inDraw_ || faults_ || !backend_.healthy()) return original(stock);
     const auto key = resolver_.match(stock);
     if (!key || !eligible_(resolver_.entity(*key), stock)) return original(stock);
-    const auto cloneId = visuals_.drawSelection(key->vehicleId);
+    const auto cloneId = selector_ ? selector_->drawSelection(key->vehicleId) : visuals_.drawSelection(key->vehicleId);
     if (!cloneId) return original(stock);
     const auto clone = backend_.clump(*cloneId);
     const auto& ops = backend_.ops();
@@ -301,3 +347,52 @@ void* DrawRouter::draw(void* stock, std::uintptr_t caller, Render original) noex
 }
 
 
+
+namespace unity::prototype {
+bool SessionDispatch::attach(Session session, DrawRouter& router) noexcept {
+    const auto i = index(session);
+    if (routers_[i].load()) return false;
+    for (std::size_t other = 0; other < sessionCount; ++other) {
+        const auto* attached = routers_[other].load();
+        if (!attached || other == i) continue;
+        for (const auto caller : router.callers())
+            if (attached->accepts(caller)) return false; // overlapping call sites
+    }
+    routing_[i].store(false);
+    routers_[i].store(&router);
+    return true;
+}
+bool SessionDispatch::detach(Session session) noexcept {
+    const auto i = index(session);
+    if (routing_[i].load()) return false;
+    routers_[i].store(nullptr);
+    return true;
+}
+bool SessionDispatch::route(Session session, bool on) noexcept {
+    const auto i = index(session);
+    if (on && (!routers_[i].load() || sharedFault_.load())) return false;
+    routing_[i].store(on);
+    return true;
+}
+bool SessionDispatch::othersAttached(Session session) const noexcept {
+    for (std::size_t i = 0; i < sessionCount; ++i)
+        if (i != index(session) && routers_[i].load()) return true;
+    return false;
+}
+bool SessionDispatch::any() const noexcept {
+    for (const auto& r : routers_) if (r.load()) return true;
+    return false;
+}
+void* SessionDispatch::draw(void* stock, std::uintptr_t caller, Render original) noexcept {
+    if (!original) return stock;
+    for (std::size_t i = 0; i < sessionCount; ++i) {
+        if (!routing_[i].load()) continue;
+        auto* router = routers_[i].load();
+        if (!router || !router->accepts(caller)) continue;
+        auto* result = router->draw(stock, caller, original);
+        if (router->faults() & faultDictionary) { sharedFault_.store(true); routeNone(); } // shared engine state uncertain
+        return result;
+    }
+    return original(stock);
+}
+}

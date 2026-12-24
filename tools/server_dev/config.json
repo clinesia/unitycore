@@ -1,0 +1,20 @@
+{
+  "name": "UnityCore isolated development",
+  "announce": false,
+  "enable_query": true,
+  "max_players": 4,
+  "max_bots": 0,
+  "network": {
+    "bind": "127.0.0.1",
+    "port": 17777,
+    "allow_037_clients": true
+  },
+  "rcon": { "enable": false },
+  "artwork": { "enable": false },
+  "pawn": {
+    "main_scripts": ["unitycore_dev 1"],
+    "side_scripts": [],
+    "legacy_plugins": []
+  },
+  "logging": { "log_chat": false }
+}

@@ -1,7 +1,5 @@
-// asset_security.cpp - see asset_security.h. Windows CNG + Win32 file APIs only.
-#ifndef _WIN32
-#error "asset_security requires Windows (CNG)."
-#endif
+// Windows production uses CNG. The Linux backend is development-server only.
+#if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -10,6 +8,16 @@
 #endif
 #include <windows.h>
 #include <bcrypt.h>
+#elif defined(UNITYCORE_LINUX_DEV)
+#include "../tools/server_dev/openssl_p256.h"
+#include <cerrno>
+#include <filesystem>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#else
+#error "asset_security requires Windows or the Linux development-server build."
+#endif
 
 #include "asset_security.h"
 #include "asset_id.h"
@@ -25,10 +33,6 @@ namespace {
 using json = nlohmann::json;
 
 void SetDetail(std::string* d, std::string s) { if (d) *d = std::move(s); }
-
-struct AlgHandle  { BCRYPT_ALG_HANDLE h = nullptr;  ~AlgHandle()  { if (h) BCryptCloseAlgorithmProvider(h, 0); } };
-struct KeyHandle  { BCRYPT_KEY_HANDLE h = nullptr;  ~KeyHandle()  { if (h) BCryptDestroyKey(h); } };
-struct FileHandle { HANDLE h = INVALID_HANDLE_VALUE; ~FileHandle() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } };
 
 // ---- path validation helpers ---------------------------------------------
 bool IsAlnum(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
@@ -102,6 +106,10 @@ Status ReadFileRef(const json& v, const char* path_key, const char* size_key, co
 }
 
 // ---- Win32 file helpers ---------------------------------------------------
+#ifdef _WIN32
+struct AlgHandle  { BCRYPT_ALG_HANDLE h = nullptr;  ~AlgHandle()  { if (h) BCryptCloseAlgorithmProvider(h, 0); } };
+struct KeyHandle  { BCRYPT_KEY_HANDLE h = nullptr;  ~KeyHandle()  { if (h) BCryptDestroyKey(h); } };
+struct FileHandle { HANDLE h = INVALID_HANDLE_VALUE; ~FileHandle() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); } };
 std::wstring Widen(std::string_view ascii) { return std::wstring(ascii.begin(), ascii.end()); }
 
 bool FinalPath(HANDLE h, std::wstring& out) {
@@ -180,6 +188,48 @@ Status ReadFileInRoot(const std::wstring& root, std::string_view rel, std::uint6
     }
     return Status::Ok;
 }
+#else
+struct FileHandle {
+    int fd;
+    ~FileHandle() { if (fd >= 0) close(fd); }
+};
+
+Status ReadFileInRoot(const std::wstring& root, std::string_view rel, std::uint64_t max_bytes,
+    const std::uint64_t* expected_size, const Limits& lim, std::vector<std::uint8_t>& out, std::string* d) {
+    out.clear();
+    if (const auto s = ValidateRelativePath(rel, lim, d); s != Status::Ok) return s;
+    constexpr int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+    FileHandle file{open(std::filesystem::path(root).c_str(), flags | O_DIRECTORY)};
+    if (file.fd < 0) return Status::IoError;
+    for (;;) {
+        const auto slash = rel.find('/');
+        const auto next = openat(file.fd, std::string(rel.substr(0, slash)).c_str(),
+            flags | (slash == std::string_view::npos ? 0 : O_DIRECTORY));
+        if (next < 0) return errno == ENOENT ? Status::NotFound : Status::BadPath;
+        close(file.fd);
+        file.fd = next;
+        if (slash == std::string_view::npos) break;
+        rel.remove_prefix(slash + 1);
+    }
+    struct stat info{};
+    if (fstat(file.fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0) return Status::BadPath;
+    const auto size = static_cast<std::uint64_t>(info.st_size);
+    if (size > std::min(max_bytes, kHardMaxFileBytes)) return Status::LimitExceeded;
+    if (expected_size && size != *expected_size) return Status::SizeMismatch;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto received = read(file.fd, bytes.data() + offset, bytes.size() - offset);
+        if (received < 0 && errno == EINTR) continue;
+        if (received <= 0) return Status::IoError;
+        offset += static_cast<std::size_t>(received);
+    }
+    unsigned char extra = 0;
+    if (read(file.fd, &extra, 1) != 0) return Status::IoError;
+    out = std::move(bytes);
+    return Status::Ok;
+}
+#endif
 
 }  // namespace
 
@@ -205,6 +255,7 @@ const char* StatusName(Status s) noexcept {
 }
 
 Status Sha256(std::span<const std::uint8_t> data, std::array<std::uint8_t, kSha256Size>& out) {
+#ifdef _WIN32
     AlgHandle alg;
     if (BCryptOpenAlgorithmProvider(&alg.h, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return Status::CryptoError;
     BCRYPT_HASH_HANDLE hash = nullptr;
@@ -218,6 +269,11 @@ Status Sha256(std::span<const std::uint8_t> data, std::array<std::uint8_t, kSha2
     if (st == Status::Ok && BCryptFinishHash(hash, out.data(), static_cast<ULONG>(out.size()), 0) < 0) st = Status::CryptoError;
     BCryptDestroyHash(hash);
     return st;
+#else
+    unsigned int size = 0;
+    return EVP_Digest(data.data(), data.size(), out.data(), &size, EVP_sha256(), nullptr) == 1 &&
+        size == out.size() ? Status::Ok : Status::CryptoError;
+#endif
 }
 
 std::string ToHex(std::span<const std::uint8_t> bytes) {
@@ -229,6 +285,7 @@ std::string ToHex(std::span<const std::uint8_t> bytes) {
 
 Status VerifySignature(std::span<const std::uint8_t> pub_key, std::span<const std::uint8_t> data,
                        std::span<const std::uint8_t> signature) {
+#ifdef _WIN32
     if (signature.size() != kSignatureSize) return Status::BadSignatureFormat;
     if (pub_key.size() != kPublicKeyBlobSize) return Status::BadKey;
     BCRYPT_ECCKEY_BLOB hdr{};
@@ -248,6 +305,9 @@ Status VerifySignature(std::span<const std::uint8_t> pub_key, std::span<const st
                               const_cast<PUCHAR>(signature.data()), static_cast<ULONG>(signature.size()), 0) < 0)
         return Status::BadSignature;
     return Status::Ok;
+#else
+    return unity::devlink::verifyP256(pub_key, data, signature);
+#endif
 }
 
 Status ValidateRelativePath(std::string_view p, const Limits& lim, std::string* d) {

@@ -1,6 +1,7 @@
 #pragma once
 #include "native_assets.h"
 #include "offline_visuals.hpp"
+#include <atomic>
 
 namespace unity::prototype {
 using namespace unitycore::p3b;
@@ -68,9 +69,12 @@ struct EntityOps {
 
 // Stable reference storage must remain allocated until the engine clears or
 // unregisters every reference. One local fixture assignment per explicit spawn.
+// model: the model every bound entity must report through EntityOps::model on
+// every validation (vehicle model 560 by default; for the weapon prototype the
+// ped's current weapon model, so a weapon switch falls back to the stock draw).
 class LocalResolver final : public IEntityResolver {
 public:
-    explicit LocalResolver(EntityOps ops, DWORD thread) : ops_(ops), thread_(thread) {}
+    explicit LocalResolver(EntityOps ops, DWORD thread, int model = 560) : ops_(ops), thread_(thread), model_(model) {}
     LocalResolver(const LocalResolver&) = delete;
     LocalResolver& operator=(const LocalResolver&) = delete;
     bool bind(const VehicleKey&, std::uint32_t handle) noexcept;
@@ -89,12 +93,43 @@ private:
     bool valid(Binding&) noexcept;
     EntityOps ops_;
     DWORD thread_;
+    int model_;
     std::array<Binding, 3> bindings_{};
     std::uint64_t nextLife_{1};
 };
 
 using Eligible = bool (__cdecl*)(void* entity, void* stock) noexcept;
 inline constexpr std::uintptr_t drawCaller = 0x5343A1;
+// CVisibilityPlugins::RenderWeaponPedsForPC (0x732F30) return addresses of its two
+// RpClumpRender calls on CPed::m_pWeaponObject (right hand, then the dual-wield
+// left hand). Identical in both supported images (static analysis, see
+// docs/weapon-runtime.md).
+inline constexpr std::uintptr_t weaponDrawCaller = 0x73308C, weaponLeftDrawCaller = 0x73311E;
+using Callers = std::array<std::uintptr_t, 2>;
+
+// Draw-time clone selection that is not driven by a VisualSystem (allocation-free).
+struct CloneSelector {
+    virtual std::optional<CloneId> drawSelection(std::uint16_t id) noexcept = 0;
+protected:
+    ~CloneSelector() = default;
+};
+// Development weapon prototype: one private clone per fixed id, made at an
+// owner-thread safe point from a verified asset through the existing backend
+// path (native preparation, validation, residency, RpClumpClone). Clones stay
+// for the session; draw eligibility is decided per draw by the resolver.
+class FixedCloneSet final : public CloneSelector {
+public:
+    // Null on success, otherwise a stable reason. Owner thread only.
+    const char* load(ResidentBackend& backend, std::uint16_t id, const VehicleAsset& asset) noexcept;
+    std::optional<CloneId> drawSelection(std::uint16_t id) noexcept override;
+    // Destroys every clone, then every template. True when the backend owns nothing.
+    bool release(ResidentBackend& backend) noexcept;
+    bool empty() const noexcept;
+private:
+    struct Entry { std::uint16_t id{}; TemplateId owner{}; CloneId clone{}; };
+    std::array<Entry, 3> entries_{};
+    LoadTicket next_{1};
+};
 inline constexpr std::uintptr_t drawEntry = 0x749B20;
 inline constexpr std::array<unsigned char, 8> originalEntry{0x8B,0x44,0x24,0x04,0x53,0x55,0x56,0x8B};
 // The rel32 displacement is relative to the entry the patch is written at, so the
@@ -102,6 +137,13 @@ inline constexpr std::array<unsigned char, 8> originalEntry{0x8B,0x44,0x24,0x04,
 std::array<unsigned char, 8> gatewayPatch(std::uintptr_t target, std::uintptr_t entry) noexcept;
 // Absolute JMP target encoded by a gateway patch written at entry; 0 if not a gateway patch.
 std::uintptr_t gatewayTarget(const std::array<unsigned char, 8>& patch, std::uintptr_t entry) noexcept;
+// Host validation of the live RpClumpRender entry span against the approved on-disk
+// bytes. The span must equal the disk bytes, except while this module's own gateway
+// is installed (hook != 0): then the first 8 bytes may only be exactly the gateway
+// patch for this entry and hook, over on-disk bytes that begin with originalEntry,
+// and the remaining bytes must still equal the disk. Anything else is rejected.
+bool entrySpanApproved(const std::array<unsigned char, 16>& live, const std::array<unsigned char, 16>& disk,
+    std::uintptr_t entry, std::uintptr_t hook) noexcept;
 
 // --- Per-draw presentation of a private vehicle clone (pure data and math) ---
 // Applied immediately before the clone draw and undone immediately after it, on
@@ -175,10 +217,15 @@ public:
         present_ = present; restore_ = restore; eligible_ = eligible;
     }
     void disable() noexcept { eligible_ = nullptr; }
+    // Accepted RpClumpRender call sites and the clone source (null: the VisualSystem).
+    // Set by the owner before any draw is routed.
+    void configure(const Callers& callers, CloneSelector* selector) noexcept { callers_ = callers; selector_ = selector; }
     // Sticky for the router lifetime: once an undo fails no clone is drawn again and
     // the runtime driver must stop the session (bits: faultRoot, faultDictionary, faultPresentation).
     unsigned faults() const noexcept { return faults_; }
     bool drawing() const noexcept { return inDraw_; }
+    bool accepts(std::uintptr_t caller) const noexcept { return caller == callers_[0] || caller == callers_[1]; }
+    const Callers& callers() const noexcept { return callers_; }
     void* draw(void* stock, std::uintptr_t caller, Render original) noexcept;
 private:
     LocalResolver& resolver_;
@@ -188,8 +235,94 @@ private:
     Eligible eligible_{};
     Present present_{};
     Restore restore_{};
+    Callers callers_{drawCaller, drawCaller};
+    CloneSelector* selector_{};
     unsigned faults_{};
     bool inDraw_{};
+};
+
+// Combined cosmetic sessions behind one shared RpClumpRender gateway. Each session
+// (vehicle, weapon) owns its own router, resolver, backend and lifecycle; a draw is
+// handed only to the routed session whose router accepts its call site, otherwise it
+// is the stock draw. Call sites of attached sessions never overlap, so a draw can
+// reach at most one session. attach/detach run on the owner thread with no draw in
+// flight; routing flags may be cleared from any thread.
+enum class Session : std::uint8_t { Vehicle = 0, Weapon = 1 };
+inline constexpr std::size_t sessionCount = 2;
+class SessionDispatch {
+public:
+    bool attach(Session session, DrawRouter& router) noexcept;
+    // Refused while the session is still routed.
+    bool detach(Session session) noexcept;
+    bool route(Session session, bool on) noexcept;
+    void routeNone() noexcept { for (auto& r : routing_) r.store(false); }
+    bool attached(Session session) const noexcept { return routers_[index(session)].load() != nullptr; }
+    bool routed(Session session) const noexcept { return routing_[index(session)].load(); }
+    // True while another session still needs the shared gateway.
+    bool othersAttached(Session session) const noexcept;
+    bool any() const noexcept;
+    // Sticky: a session could not restore the engine's current texture dictionary,
+    // which every session shares. No session routes again (route(on) is refused).
+    bool sharedFault() const noexcept { return sharedFault_.load(); }
+    void* draw(void* stock, std::uintptr_t caller, Render original) noexcept;
+private:
+    static constexpr std::size_t index(Session session) noexcept { return static_cast<std::size_t>(session); }
+    std::atomic<DrawRouter*> routers_[sessionCount]{};
+    std::atomic<bool> routing_[sessionCount]{};
+    std::atomic<bool> sharedFault_{};
+};
+
+// Shared RpClumpRender gateway for combined sessions. The engine-facing operations
+// are injected so the orchestration is testable without the game.
+struct GatewayOps {
+    void* user{};
+    bool (*install)(void* user, bool& patched) noexcept{}; // patch the original entry; `patched`: the entry now jumps to the gateway
+    bool (*restore)(void* user) noexcept{};                // put the original entry back
+    bool (*intact)(void* user) noexcept{};                 // the live entry still equals our patch
+    bool (*uncertain)(void* user) noexcept{};              // optional: a patch/restore left the entry state unproven
+};
+enum class GatewayAcquire { Failed, Installed, Shared };
+class SessionLifecycle {
+public:
+    SessionLifecycle(SessionDispatch& dispatch, GatewayOps ops) noexcept : dispatch_(dispatch), ops_(ops) {}
+    bool installed() const noexcept { return installed_; }
+    // Fail-closed gate for a session Prepare, checked before any native resource is allocated:
+    // refused while an earlier patch/restore left the entry uncertain, or while our own
+    // gateway is installed but the live entry is no longer exactly our patch.
+    bool prepareAllowed() const noexcept {
+        if (ops_.uncertain && ops_.uncertain(ops_.user)) return false;
+        return !installed_ || ops_.intact(ops_.user);
+    }
+    // First session installs the gateway; a later session reuses it only while intact.
+    GatewayAcquire acquire() noexcept {
+        if (installed_) return ops_.intact(ops_.user) ? GatewayAcquire::Shared : GatewayAcquire::Failed;
+        bool patched = false;
+        const bool ok = ops_.install(ops_.user, patched);
+        installed_ = patched;
+        return ok && patched ? GatewayAcquire::Installed : GatewayAcquire::Failed;
+    }
+    // Routes an attached session; refused without an intact gateway or after a shared fault.
+    bool enable(Session session) noexcept {
+        if (!installed_ || dispatch_.sharedFault() || !dispatch_.attached(session) || !ops_.intact(ops_.user)) return false;
+        return dispatch_.route(session, true);
+    }
+    // Stops one session: its routing goes off first; the entry is restored only when no
+    // other session is attached; `teardown` releases that session's own resources; the
+    // session is detached last. Any failure keeps the session attached for a retry.
+    template <class Teardown>
+    bool stop(Session session, Teardown&& teardown) noexcept {
+        dispatch_.route(session, false);
+        if (installed_ && !dispatch_.othersAttached(session)) {
+            if (!ops_.restore(ops_.user)) return false;
+            installed_ = false;
+        }
+        if (!teardown()) return false;
+        return dispatch_.detach(session);
+    }
+private:
+    SessionDispatch& dispatch_;
+    GatewayOps ops_;
+    bool installed_{};
 };
 }
 

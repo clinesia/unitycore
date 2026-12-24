@@ -296,3 +296,35 @@ A mutation test with the 5.1 rule fails the suite (`FAIL 218`).
 - The new ASI is `6B28D43B…F054` and is deployed. The INI is unchanged (`6FFA0288…`).
 
 The restore-failure handling and the texture header validation from 5.1 are unchanged.
+
+## 15. Owner runtime acceptance and milestone closure (2026-12-24)
+
+The owner ran the isolated runtime acceptance of revision 5.2 (prototype `6B28D43B…F054`, GTA-Vehicle, 1.0 EU). Result: **11/11 checks passed.**
+
+Confirmed:
+- Each custom vehicle shows its own visual, independently of the others.
+- Paint and textures are correct.
+- The custom visual persists while driving.
+- Wheels rotate and steer.
+- Stock handling and collision are unchanged.
+- Restoration and repeated activation work.
+- The game shuts down normally, without a crash.
+
+Known limitations, observed and accepted:
+
+| Observation | Cause |
+| --- | --- |
+| The interior looks incomplete | The private clone shows only the atomics kept by `vehicle_visual_subset`. Interior parts that depend on stock model-info setup are not reproduced |
+| Body damage on the custom visual is not synchronized | Only the intact `_ok` parts are kept. Panel and door damage states are not mirrored |
+| Mechanical damage and smoke still work | They are stock gameplay and effects, unaffected by the draw substitution |
+| Stock body damage appears after restoration | The stock clump always carried the damage. It becomes visible once the custom visual is withdrawn |
+
+**The basic single-player custom vehicle milestone is closed.** The proposed backlog items below are not implemented:
+
+| Backlog (proposed) | Scope |
+| --- | --- |
+| VB-1 Interior completeness | Keep and present the interior and dashboard atomics of the custom DFF, with their stock-equivalent material setup |
+| VB-2 Body damage synchronization | Mirror panel and door damage state from the stock vehicle onto the clone's `_ok`/`_dam` atomics per draw |
+| VB-3 Restoration presentation | Optionally hide stock damage at restoration or document it as expected. Owner decision |
+
+The production artifact and GTA-Clean were not affected by the acceptance run. Development continues with custom weapon support (`docs/weapon-runtime.md`).

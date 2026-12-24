@@ -1,6 +1,5 @@
 // asset_security.h - UnityCore asset manifest security (Security Phase A).
-// Windows-only (CNG). Isolated: depends only on the C++20 stdlib, Win32/CNG
-// and nlohmann/json (in the .cpp only).
+// Uses Windows CNG in production and OpenSSL in the Linux development server.
 #pragma once
 #include <array>
 #include <cstddef>

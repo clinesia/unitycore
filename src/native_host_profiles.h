@@ -52,6 +52,19 @@ inline constexpr std::uint32_t automobileCarNodes = 0x648, vehiclePrimaryColour 
 inline constexpr std::uint32_t vehicleColourTable = 0xB4E480, vehicleColourCount = 128;
 inline constexpr std::uint32_t frameModelling = 0x10, atomicGeometry = 0x18, atomicClumpLink = 0x40, clumpAtomicList = 0x08;
 inline constexpr std::uint32_t geometryMaterials = 0x20, materialColour = 0x04;
+// Weapon prototype (plugin-sdk, confirmed by static analysis of the approved EU image,
+// byte-identical code at identical addresses in both images, see
+// docs/weapon-runtime.md):
+// - CPools::ms_pPedPool 0xB74490 and CPools::GetPed 0x54FF90 (reads that pool, entry size 0x7C4).
+// - CPed::m_pWeaponObject 0x4F4 (RpClump from CWeaponModelInfo::CreateInstance in
+//   CPed::AddWeaponModel 0x5E5ED0, which also stores CPed::m_nWeaponModelId 0x740).
+// - CVisibilityPlugins::RenderWeaponPedsForPC 0x732F30 copies the hand bone matrix into
+//   the weapon clump frame, then calls RpClumpRender (returns 0x73308C and 0x73311E).
+inline constexpr std::uint32_t pedPoolPointer = 0xB74490;
+inline constexpr std::uint32_t getPed = 0x54FF90;
+inline constexpr std::uint32_t pedWeaponObject = 0x4F4, pedWeaponModel = 0x740;
+inline constexpr std::uint32_t renderWeaponPeds = 0x732F30;
+inline constexpr std::uint32_t weaponDrawCall = 0x733087, weaponLeftDrawCall = 0x733119; // CALL RpClumpRender (5 bytes)
 
 inline constexpr HostProfile us10{"gta_sa 1.0 US", gta_profile::gta_hash,
     0x7ECEF0, 0x7ECE20, 0x7ED2D0, 0x804C30, 0x7F3A90, 0x7F3A70, 0x7F36A0,

@@ -1,5 +1,7 @@
 #include "native_assets.h"
 #include "native_vehicle_textures.h"
+#include "native_weapon_assets.h"
+#include "native_fixture.h"
 #include "uc_signing.h"
 #include "gta_native_profile.h"
 #include <algorithm>
@@ -244,6 +246,178 @@ void generic_texture_tests() {
         unity::merge_generic_textures(present, generic, &added) == nullptr && added == 0,
         "textures already in the private dictionary are not duplicated");
 }
+// SA weapon hierarchy: root, the gun body and the "gunflash" frame (case as in stock DFFs varies).
+AssetBytes weapon_clump(std::initializer_list<std::uint32_t> atomic_frames, const char* flash = "GunFlash") {
+    const char* names[] = {"", "ak47", flash};
+    auto frames = words({3});
+    AssetBytes extensions;
+    for (int i = 0; i < 3; ++i) {
+        AssetBytes matrix(48, 0);
+        const float one = 1.f;
+        for (int axis = 0; axis < 3; ++axis) std::memcpy(matrix.data() + axis * 16, &one, 4);
+        frames.insert(frames.end(), matrix.begin(), matrix.end());
+        word(frames, i ? 0u : UINT32_MAX); word(frames, 0);
+        const std::string_view name(names[i]);
+        extensions = join({extensions, name.empty() ? chunk(3) : chunk(3, chunk(0x253F2FE, AssetBytes(name.begin(), name.end())))});
+    }
+    auto geometry_info = words({2, 1, 3, 1});
+    geometry_info.insert(geometry_info.end(), {1,0,0,0,0,0,2,0});
+    geometry_info.resize(40, 0);
+    word(geometry_info, 1); word(geometry_info, 0);
+    geometry_info.resize(84, 0);
+    auto material = chunk(7, join({chunk(1, AssetBytes(28, 0)), chunk(3)}));
+    auto geometry = chunk(15, join({chunk(1, geometry_info),
+        chunk(8, join({chunk(1, words({1, UINT32_MAX})), material})), chunk(3)}));
+    AssetBytes atomics;
+    for (auto frame : atomic_frames) atomics = join({atomics, chunk(20, join({chunk(1, words({frame, 0, 5, 0})), chunk(3)}))});
+    return chunk(16, join({chunk(1, words({static_cast<std::uint32_t>(atomic_frames.size()), 0, 0})),
+        chunk(14, join({chunk(1, frames), extensions})), chunk(26, join({chunk(1, words({1})), geometry})), atomics, chunk(3)}));
+}
+std::array<std::uint8_t, 64> sign(const std::vector<std::uint8_t>& priv, const std::string& text) {
+    std::array<std::uint8_t, 64> sig{};
+    require(uc::signing::Sign(priv, std::vector<std::uint8_t>(text.begin(), text.end()), sig) == uc::security::Status::Ok, "sign");
+    return sig;
+}
+std::string weapon_entry(const std::string& id, const std::string& model, const std::string& dff, const std::string& txd,
+    const std::string& size = "10", const std::string& hash = std::string(64, 'a'), const std::string& extra = "") {
+    return "{\"asset_id\":\"" + id + "\",\"base_model\":" + model + ",\"dff\":\"" + dff + "\",\"dff_size\":" + size +
+        ",\"dff_sha256\":\"" + hash + "\",\"txd\":\"" + txd + "\",\"txd_size\":10,\"txd_sha256\":\"" + std::string(64, 'b') + "\"" + extra + "}";
+}
+std::string weapon_document(const std::string& entries, const std::string& version = "1", const std::string& list = "weapons") {
+    return "{\"schema_version\":1,\"manifest_version\":" + version + ",\"" + list + "\":[" + entries + "]}";
+}
+void weapon_tests() {
+    using uc::security::Status;
+    AssetBytes out;
+    std::uint32_t removed = 99;
+    // Subset: the gunflash atomics are removed, the gun body is kept unchanged.
+    const auto input = weapon_clump({1, 2});
+    require(unity::weapon_visual_subset(input, out, &removed) == nullptr && removed == 1, "gunflash atomic removed");
+    require(read_u32(out, 24) == 1 && out.size() < input.size(), "one atomic kept");
+    AssetBytes again;
+    require(unity::weapon_visual_subset(out, again, &removed) == nullptr && removed == 0 && again == out, "subset is idempotent");
+    require(unity::weapon_visual_subset(weapon_clump({1, 2}, "gunflash"), out, &removed) == nullptr && removed == 1, "name match ignores case");
+    require(unity::weapon_visual_subset(weapon_clump({1, 2}, "gunflash2"), out, &removed) == nullptr && removed == 0, "only the exact gunflash frame");
+    require(std::string_view(unity::weapon_visual_subset(weapon_clump({2, 2}), out, &removed)) == "weapon_visual_empty" && out.empty(),
+        "flash-only clump rejected");
+    auto truncated = input;
+    truncated.resize(truncated.size() - 4);
+    require(unity::weapon_visual_subset(truncated, out, &removed) != nullptr && out.empty() && removed == 0, "malformed clump rejected");
+    auto bad_frame = weapon_clump({1, 7});
+    require(unity::weapon_visual_subset(bad_frame, out) != nullptr && out.empty(), "atomic frame index out of range rejected");
+    const auto raw = sample();
+    NativeAssetData full(weapon_clump({1, 2}), raw.txd);
+    require(unity::validate_native_asset(full) == nullptr, "weapon clump passes the existing preflight");
+    NativeAssetData weapon;
+    require(unity::prepare_weapon_bytes(weapon_clump({1, 2}), raw.txd, weapon, &removed) == nullptr && removed == 1 &&
+        weapon.dff_size() > 0 && weapon.dff_size() < full.dff_size(), "prepared weapon revalidated without its gunflash");
+    auto padded_dff = weapon_clump({1, 2});
+    padded_dff.insert(padded_dff.end(), {0, 0, 0, 0}); // legacy trailing padding is not streamed
+    NativeAssetData padded_weapon;
+    require(unity::prepare_weapon_bytes(padded_dff, raw.txd, padded_weapon, &removed) == nullptr &&
+        padded_weapon.dff_size() == weapon.dff_size(), "trailing padding dropped");
+    auto broken_txd = raw.txd;
+    broken_txd.resize(broken_txd.size() - 8);
+    NativeAssetData rejected;
+    require(unity::prepare_weapon_bytes(weapon_clump({1, 2}), broken_txd, rejected, &removed) != nullptr &&
+        rejected.dff_size() == 0 && removed == 0, "original failing the preflight rejected");
+    require(std::string_view(unity::prepare_weapon_bytes(weapon_clump({2}), raw.txd, rejected, &removed)) == "weapon_visual_empty" &&
+        rejected.dff_size() == 0, "flash-only weapon rejected after the preflight");
+    unity::VehicleAsset unverified{"weapon_a", 355, "wa.dff", "wa.txd"};
+    require(std::string_view(unity::prepare_weapon_asset(std::filesystem::temp_directory_path(), unverified, rejected)) ==
+        "asset_not_verified", "unverified weapon record rejected");
+    reset(0);
+    unity::NativeAssetProbe probe(std::move(weapon));
+    require(probe.execute(api, GetCurrentThreadId()) == nullptr, "weapon subset remains loadable by the probe");
+
+    // Manifest: signature first, then the strict weapon schema.
+    std::vector<std::uint8_t> priv, pub, other_priv, other_pub;
+    require(uc::signing::GenerateKeyPair(priv, pub) == Status::Ok && uc::signing::GenerateKeyPair(other_priv, other_pub) == Status::Ok, "keys");
+    const auto verify = [&](const std::string& text, const uc::security::Limits& limits = {}, bool tamper = false) {
+        auto sig = sign(priv, text);
+        std::vector<std::uint8_t> bytes(text.begin(), text.end());
+        if (tamper) bytes[bytes.size() / 2] ^= 1;
+        unity::WeaponManifest manifest;
+        return unity::verify_weapon_manifest(bytes, sig, pub, limits, manifest);
+    };
+    const auto valid = weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd") + "," +
+        weapon_entry("weapon_b", "355", "sub/wb.DFF", "sub/wb.txd"));
+    {
+        const auto sig = sign(priv, valid);
+        unity::WeaponManifest manifest;
+        require(unity::verify_weapon_manifest(std::vector<std::uint8_t>(valid.begin(), valid.end()), sig, pub, {}, manifest) == Status::Ok &&
+            manifest.manifest_version == 1 && manifest.weapons.size() == 2 && manifest.weapons[1].base_model == 355 &&
+            manifest.weapons[1].dff.path == "sub/wb.DFF", "valid weapon manifest accepted");
+        require(unity::verify_weapon_manifest(std::vector<std::uint8_t>(valid.begin(), valid.end()), sig, other_pub, {}, manifest) == Status::BadSignature,
+            "foreign key rejected");
+        require(unity::verify_weapon_manifest(std::vector<std::uint8_t>(valid.begin(), valid.end()), std::vector<std::uint8_t>(63, 0), pub, {}, manifest) ==
+            Status::BadSignatureFormat, "short signature rejected");
+    }
+    require(verify(valid, {}, true) == Status::BadSignature, "tampered manifest rejected before parsing");
+    require(verify(weapon_document(weapon_entry("weapon_a", "560", "wa.dff", "wa.txd"))) == Status::BadSchema, "vehicle model rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "320", "wa.dff", "wa.txd"))) == Status::BadSchema, "below weapon range rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "373", "wa.dff", "wa.txd"))) == Status::BadSchema, "above weapon range rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd"), "1", "vehicles")) == Status::BadSchema,
+        "vehicle manifest layout rejected");
+    require(verify(weapon_document("")) == Status::BadSchema, "empty weapon list rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "../wa.dff", "wa.txd"))) == Status::BadPath, "path traversal rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "C:/wa.dff", "wa.txd"))) == Status::BadPath, "rooted path rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.txd", "wb.txd"))) == Status::BadPath, "wrong extension rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd", "10", std::string(64, 'A')))) == Status::BadSchema,
+        "uppercase hash rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd", "0"))) == Status::BadSchema, "empty file rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd", "999999999"))) == Status::LimitExceeded, "oversized file rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd", "10", std::string(64, 'a'), ",\"x\":1"))) == Status::BadSchema,
+        "unknown key rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd") + "," + weapon_entry("weapon_a", "355", "wb.dff", "wb.txd"))) ==
+        Status::BadSchema, "duplicate asset id rejected");
+    require(verify(weapon_document(weapon_entry("weapon_a", "355", "wa.dff", "wa.txd") + "," + weapon_entry("weapon_b", "355", "WA.dff", "wb.txd"))) ==
+        Status::BadSchema, "duplicate path rejected");
+    require(verify(weapon_document(weapon_entry("bad id", "355", "wa.dff", "wa.txd"))) == Status::BadSchema, "invalid asset id rejected");
+    require(verify("{\"schema_version\":1,\"schema_version\":1,\"manifest_version\":1,\"weapons\":[" +
+        weapon_entry("weapon_a", "355", "wa.dff", "wa.txd") + "]}") == Status::BadJson, "duplicate key rejected");
+    require(verify("{\"schema_version\":2,\"manifest_version\":1,\"weapons\":[" + weapon_entry("weapon_a", "355", "wa.dff", "wa.txd") + "]}") ==
+        Status::BadSchema, "unknown schema version rejected");
+    uc::security::Limits floor;
+    floor.min_manifest_version = 2;
+    require(verify(valid, floor) == Status::Rollback, "rollback floor enforced");
+    std::string many;
+    for (int i = 0; i < 17; ++i) many += (i ? "," : "") + weapon_entry("w" + std::to_string(i), "355", "w" + std::to_string(i) + ".dff",
+        "w" + std::to_string(i) + ".txd");
+    require(verify(weapon_document(many)) == Status::LimitExceeded, "entry count bounded");
+    require(verify("{\"schema_version\":1,\"manifest_version\":1,\"weapons\":[[[[[[[[[[1]]]]]]]]]]}") == Status::BadJson, "nesting bounded");
+
+    // End to end through the files: signed fixture -> verified records -> existing preparation path.
+    const auto dir = std::filesystem::temp_directory_path() /
+        (L"uc-weapon-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64()));
+    struct Cleanup { std::filesystem::path p; ~Cleanup() { std::error_code e; std::filesystem::remove_all(p, e); } } cleanup{dir};
+    require(fixture::createWeapons(dir) && !fixture::createWeapons(dir), "weapon fixture created once, never overwritten");
+    std::vector<std::uint8_t> key;
+    require(uc::signing::ReadAll(dir / "fixture.public", key), "fixture key");
+    std::vector<unity::VehicleAsset> assets;
+    const auto root = dir / L"UnityAssets";
+    require(unity::load_weapon_assets(root, key, {}, assets) == nullptr && assets.size() == 2 &&
+        assets[0].asset_id == "weapon_a" && assets[0].base_model == 355 && assets[0].verified_files &&
+        assets[0].asset_version == 1, "signed weapon fixture loaded");
+    for (const auto& asset : assets) {
+        NativeAssetData data;
+        require(unity::prepare_weapon_asset(root, asset, data, &removed) == nullptr && data.dff_size() > 0 &&
+            removed == 0, "verified weapon prepared through the existing path");
+    }
+    require(std::string_view(unity::load_weapon_assets(root, other_pub, {}, assets)) == "BadSignature" && assets.empty(), "foreign fixture key rejected");
+    {
+        std::vector<std::uint8_t> dff;
+        require(uc::signing::ReadAll(root / "wa.dff", dff), "read fixture dff");
+        dff.back() ^= 1;
+        require(uc::signing::WriteAll(root / "wa.dff", dff.data(), dff.size()), "tamper fixture dff");
+        require(unity::load_weapon_assets(root, key, {}, assets) == nullptr, "manifest still valid");
+        NativeAssetData data;
+        require(std::string_view(unity::prepare_weapon_asset(root, assets[0], data)) == "HashMismatch" && data.dff_size() == 0, "tampered weapon file rejected");
+    }
+    std::filesystem::remove(root / "weapons.sig");
+    require(std::string_view(unity::load_weapon_assets(root, key, {}, assets)) == "NotFound" && assets.empty(), "missing signature rejected");
+    require(unity::load_weapon_assets(dir / L"missing", key, {}, assets) != nullptr, "missing root rejected");
+}
 void vehicle_subset_tests() {
     AssetBytes out;
     const auto input = vehicle_clump();
@@ -304,6 +478,7 @@ int wmain(int argc, wchar_t** argv) {
         require(call_bytes(process_game) == original_bytes, "original GTA call encoding");
         vehicle_subset_tests();
         generic_texture_tests();
+        weapon_tests();
         require(call_bytes(0x10000000 + samp_process_rva) == samp_call, "verified SA-MP call encoding");
         constexpr std::array<unsigned char, 8> observed_gta{0x90,0xE8,0x5A,0xD5,0xFF,0xFF,0xE9,0xA5};
         constexpr std::array<unsigned char, 8> observed_samp{0x90,0xE8,0x4A,0x3A,0x9A,0x03,0xE9,0xA5};
