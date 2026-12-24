@@ -458,7 +458,15 @@ The Linux x86 open.mp component and Windows x86 standalone development consumer 
 
 An unpaired code expires after 60 seconds. An authenticated connection that stops polling is revoked after five seconds without a valid request. On carrier loss or game disconnect, the consumer falls back to stock and the server removes that viewer's scoped assignments. Restarting the consumer establishes fresh TLS and proof authentication, requires a fresh in-game pairing code and starts with an authoritative snapshot for the new session. No previous assignments are inherited. The game protocol and stock gameplay remain unchanged. The Windows transport is exercised through `UnityCoreDevLink`, with no launcher or runtime client hook.
 
+#### Isolated verification
+
+- The official Linux x86 open.mp `v1.6.7.3218` ran under local WSL with the component built against the release-pinned SDK and OpenSSL 3.5.7. `tests/server_remote_loopback.py` verified certificate and hostname rejection, TLS 1.2 rejection, signed assignment scoping, replay, one-time-code expiry, heartbeat expiry, disconnect in both directions and fresh snapshots on reconnect. The regression used the existing NPC test gamemode and exited cleanly.
+- The actual Windows x86 `UnityCoreDevLink` paired over TLS with the isolated Linux instance. It rejected the wrong server CA, wrong hostname, untrusted client certificate, wrong session pin and a different valid signed catalog. It received the vehicle and weapon assignment snapshot together, reported stock fallback on disconnect, rejected the old code and received an empty snapshot after fresh authentication and pairing. Windows assignment-event and catalog tests passed (2/2).
+- The production ASI, production backup, accepted single-player prototype and accepted local pairing binaries retained their recorded SHA-256 fingerprints. Native rendering, GTA and the existing live development server were outside this verification.
+
 #### Deployment requirements
+
+Use the [Debian 12 Pterodactyl handoff](pterodactyl-development-deployment.md) and the `pterodactyl-development-debian12.zip` package for the inspected development container. The packaged Linux component passed the isolated remote transport regression and clean shutdown with the matching i386 runtime libraries.
 
 - Obtain explicit owner authorization and confirm the nonproduction host's exact open.mp build, x86 component ABI and runtime dependencies. The isolated target is the official Linux x86 `v1.6.7.3218` release. Pin the matching open.mp SDK and Pawn headers.
 - Build the server separately from any ASI. For the tested x86 toolchain use `cmake -S tools/server_dev/linux -B <linux-build> -DCMAKE_CXX_FLAGS=-m32 -DUNITYCORE_OPENMP_SOURCE=<release-source> -DOPENSSL_ROOT_DIR=<linux-x86-openssl>`. Build the Windows harness with `-A Win32 -DUNITYCORE_BUILD_HARNESS=ON -DUNITYCORE_BUILD_REMOTE_DEV=ON -DOPENSSL_ROOT_DIR=<windows-x86-openssl>` and build only `UnityCoreDevLink`. Use a maintained OpenSSL 3 release. Static linking is supported with `-DOPENSSL_USE_STATIC_LIBS=TRUE`.
