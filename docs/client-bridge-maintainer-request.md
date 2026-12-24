@@ -8,7 +8,7 @@ UnityCore is a standalone Windows x86 ASI for server-assigned vehicle and held-w
 | --- | --- |
 | GTA San Andreas | PC `1.0 US`, Win32 x86. `gta_sa.exe` SHA-256 `F01A00CE950FA40CA1ED59DF0E789848C6EDCF6405456274965885D0929343AC` |
 | Multiplayer client | Stock SA-MP `0.3.DL-R1`. Local reference `samp.dll` SHA-256 `BCCDB297464BD382625635BE25585DF07A8FA6668BC0015650708E3EB4FFCD4B`. Please confirm the canonical distribution, this hash, and any required support modules. |
-| Server | Existing open.mp Windows x86 `1.6.7.3218`. Unmodified PC and supported Android clients remain on the normal stock server path. The bridge is required only on the enhanced PC. |
+| Server | open.mp `1.6.7.3218` on Linux i386 for private development and Windows x86 for isolated testing. Unmodified PC and supported Android clients remain on the normal stock server path. The bridge is required only on the enhanced PC. |
 
 **Minimum interface**
 

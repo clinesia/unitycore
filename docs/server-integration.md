@@ -1,6 +1,6 @@
 # UnityCore V1: server integration and testing (development)
 
-As of 2026-12-24, **clean-stock multiplayer acceptance is closed on the owner's 10/10 PASS. Enhanced multiplayer remains BLOCKED pending a supported client identity and lifecycle interface.** Sections 10–11 record the standalone connection, test environment, earlier Addon Run 1 and integration gates. Section 13 records clean-stock acceptance.
+**Remote Pairing Run 1 is closed at 11/12 verified checks. Enhanced multiplayer rendering remains BLOCKED** pending a supported client identity, lifecycle and rendering interface. See the [remote acceptance record](#remote-pairing-run-1) and [maintainer request](client-bridge-maintainer-request.md).
 
 ## 1. Starting point
 
@@ -440,7 +440,7 @@ The automated regression uses the separate `tests/server_pairing_loopback.pwn` g
 
 The protected carrier is local Windows development only. Enhanced multiplayer remains **BLOCKED** until the approved stock client has a maintainer-supported bridge for server ID to local entity mapping, stream and held-object lifecycle, and safe render and teardown points. Native multiplayer rendering remains disabled.
 
-Remote development deployment requires owner authorization and remote acceptance. See [Remote development transport](#remote-development-transport).
+The private Pterodactyl development deployment passed startup and remote pairing. See [Remote Pairing Run 1](#remote-pairing-run-1).
 
 The final targeted loopback regression passed. It preserved the assignment through a same-vehicle respawn and verified retirement on destruction and ID reuse. A consumer started before the server connected successfully, and a consumer started after shutdown timed out. The regression also verified wrong-trust rejection, pairing-code replay and expiry, scoped assignment validation, removal, weapon generation change and session revocation. Existing assignment event and catalog tests passed (2/2).
 
@@ -482,3 +482,21 @@ Set `UNITYCORE_DEV_CATALOG` and `UNITYCORE_DEV_SESSION_KEY` to absolute paths. S
 3. Assign one signed vehicle and held-weapon cosmetic through trusted Pawn calls. Confirm that only the paired consumer receives the snapshot and the stock control's gameplay is unaffected. Interrupt the carrier and verify stock fallback and revocation. Reconnect the consumer, pair again with a fresh code, and confirm a fresh snapshot without inherited assignments. Verify revocation on game disconnect and rejection of a replayed or expired code. Preserve redacted logs.
 
 This acceptance covers the remote carrier and server-side pairing. The supported client identity and lifecycle bridge remains the dependency for native multiplayer rendering.
+
+#### Remote Pairing Run 1
+
+**Closed at 11/12 verified checks** on the owner’s acceptance report. The Debian 12 i386 component and integrated Roleplay development gamemode started successfully on the private Pterodactyl instance. The following results summarize the supplied checkpoint. No new remote tests were run.
+
+| Check | Result |
+| --- | --- |
+| Remote mutual TLS authentication and in-game pairing | PASS |
+| Initial empty assignment snapshot | PASS |
+| Vehicle `variant_a` and held weapon `weapon_a` | PASS for each assignment |
+| Both assignments active together | PASS |
+| Independent removal | PASS. Each removal preserved the other assignment. |
+| Disconnect and stock fallback | PASS |
+| Fresh authentication and re-pairing | PASS. The consumer received `snapshot 2 0`. |
+| Old pairing code rejection | PASS, owner-reported |
+| Revocation with assignments still active | **No independent evidence for this run.** The empty replacement snapshot establishes fresh session state. The record does not establish that assignments were active at the moment of disconnect. |
+
+The 11/12 count is the owner’s aggregate for the run. These grouped results cover server-side assignment delivery and consumer fallback. Native multiplayer rendering remains disabled.
