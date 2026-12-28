@@ -35,6 +35,8 @@ struct LocalSubject {
     std::uint32_t handle{};
     AssetKind kind{AssetKind::Vehicle};
     std::uint32_t model{};
+    std::uint64_t lifetime{};
+    std::uint64_t heldObject{};
 };
 struct SubjectResolver {
     virtual ~SubjectResolver() = default;
@@ -71,11 +73,15 @@ struct PlanEntry {
     AssetKind kind{AssetKind::Vehicle};
     std::uint8_t slot{};      // 1 or 2 when Custom, 0 otherwise
     std::size_t asset{};      // catalog index when the asset is known
+    std::uint64_t lifetime{};
+    std::uint64_t heldObject{};
 };
 struct SlotBinding {
     std::uint32_t handle{};   // 0: slot unused
     std::size_t asset{};
     offline::EntityIdentity entity{};
+    std::uint64_t lifetime{};
+    std::uint64_t heldObject{};
 };
 struct NativePlan {
     offline::SessionId session{};
@@ -97,6 +103,7 @@ class NativeAssignmentBridge final : public offline::IMockAssignmentConsumer {
 public:
     // Copies a verified catalog once. Refused when empty, too large, duplicated or already set.
     bool setCatalog(std::span<const CatalogAsset> catalog) noexcept;
+    bool matches(std::string_view id, AssetKind kind, std::uint32_t version) const noexcept;
     bool publish(const offline::SessionSnapshot& snapshot) noexcept override;
     // Increments on every accepted publish; the runtime owner re-plans when it changes.
     std::uint64_t revision() const noexcept { return revision_; }

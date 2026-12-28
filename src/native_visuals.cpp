@@ -307,11 +307,14 @@ bool mirroredWheel(const Matrix& stock, const Matrix& rest, float lateral, float
 }
 void* DrawRouter::draw(void* stock, std::uintptr_t caller, Render original) noexcept {
     if (!original) return stock;
-    if (GetCurrentThreadId() != thread_ || (caller != callers_[0] && caller != callers_[1]) || !eligible_ ||
+    if (GetCurrentThreadId() != thread_ || !accepts(caller) || !eligible_ ||
         inDraw_ || faults_ || !backend_.healthy()) return original(stock);
-    const auto key = resolver_.match(stock);
-    if (!key || !eligible_(resolver_.entity(*key), stock)) return original(stock);
-    const auto cloneId = selector_ ? selector_->drawSelection(key->vehicleId) : visuals_.drawSelection(key->vehicleId);
+    std::uint16_t id{};
+    void* entity{};
+    if (models_) entity = models_->match(stock, id);
+    else if (const auto key = resolver_.match(stock)) { id = key->vehicleId; entity = resolver_.entity(*key); }
+    if (!entity || !eligible_(entity, stock)) return original(stock);
+    const auto cloneId = selector_ ? selector_->drawSelection(id) : visuals_.drawSelection(id);
     if (!cloneId) return original(stock);
     const auto clone = backend_.clump(*cloneId);
     const auto& ops = backend_.ops();
@@ -330,12 +333,13 @@ void* DrawRouter::draw(void* stock, std::uintptr_t caller, Render original) noex
     bool drawn = false, undone = true;
     if (transformed) {
         PresentationState state;
-        const bool presented = !present_ || present_(resolver_.entity(*key), clone, state);
+        const bool presented = !present_ || present_(entity, clone, state);
         if (presented) { original(clone); drawn = true; }
         // Partial presentation is undone even when the clone was not drawn.
         undone = !restore_ || restore_(state);
     }
     const bool restored = ops.transform(target, &saved, 0) && ops.update(target);
+    if (drawn && overlay_) undone = overlay_(entity, stock, original) && undone;
     if (ops.streams.current_dictionary() != previousDictionary)
         ops.streams.set_dictionary(previousDictionary);
     const bool dictionaryRestored = ops.streams.current_dictionary() == previousDictionary;

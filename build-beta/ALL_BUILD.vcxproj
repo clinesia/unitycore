@@ -1,0 +1,369 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
+  </PropertyGroup>
+  <PropertyGroup>
+    <ResolveNugetPackages>false</ResolveNugetPackages>
+  </PropertyGroup>
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="MinSizeRel|Win32">
+      <Configuration>MinSizeRel</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="RelWithDebInfo|Win32">
+      <Configuration>RelWithDebInfo</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{AAB53F5A-1810-3185-A8D9-1D33E1C022C7}</ProjectGuid>
+    <Keyword>Win32Proj</Keyword>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <Platform>Win32</Platform>
+    <ProjectName>ALL_BUILD</ProjectName>
+    <VCProjectUpgraderObjectName>NoUpgrade</VCProjectUpgraderObjectName>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'" Label="Configuration">
+    <ConfigurationType>Utility</ConfigurationType>
+    <CharacterSet>MultiByte</CharacterSet>
+    <PlatformToolset>v143</PlatformToolset>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <_ProjectFileVersion>10.0.20506.1</_ProjectFileVersion>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+    <IntDir Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">
+    <Midl>
+      <AdditionalIncludeDirectories>%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <OutputDirectory>$(ProjectDir)/$(IntDir)</OutputDirectory>
+      <HeaderFileName>%(Filename).h</HeaderFileName>
+      <TypeLibraryName>%(Filename).tlb</TypeLibraryName>
+      <InterfaceIdentifierFileName>%(Filename)_i.c</InterfaceIdentifierFileName>
+      <ProxyFileName>%(Filename)_p.c</ProxyFileName>
+    </Midl>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <CustomBuild Include="D:\unitycore\CMakeLists.txt">
+      <UseUtf8Encoding>Always</UseUtf8Encoding>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">Building Custom Rule D:/unitycore/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/unitycore -BD:/unitycore/build-beta --check-stamp-file D:/unitycore/build-beta/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCXXInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCommonLanguageInclude.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeGenericSystem.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeInitializeConfigs.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeLanguageInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeRCInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInitialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\CMakeCommonCompilerMacros.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCXXLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCommonLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-Initialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\WindowsPaths.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeCXXCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeRCCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeSystem.cmake;D:\unitycore\cmake\models.cmake;D:\unitycore\src\version.rc.in;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">D:\unitycore\build-beta\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">false</LinkObjects>
+      <Message Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">Building Custom Rule D:/unitycore/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/unitycore -BD:/unitycore/build-beta --check-stamp-file D:/unitycore/build-beta/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCXXInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCommonLanguageInclude.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeGenericSystem.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeInitializeConfigs.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeLanguageInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeRCInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInitialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\CMakeCommonCompilerMacros.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCXXLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCommonLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-Initialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\WindowsPaths.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeCXXCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeRCCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeSystem.cmake;D:\unitycore\cmake\models.cmake;D:\unitycore\src\version.rc.in;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">D:\unitycore\build-beta\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">false</LinkObjects>
+      <Message Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">Building Custom Rule D:/unitycore/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/unitycore -BD:/unitycore/build-beta --check-stamp-file D:/unitycore/build-beta/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCXXInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCommonLanguageInclude.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeGenericSystem.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeInitializeConfigs.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeLanguageInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeRCInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInitialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\CMakeCommonCompilerMacros.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCXXLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCommonLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-Initialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\WindowsPaths.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeCXXCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeRCCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeSystem.cmake;D:\unitycore\cmake\models.cmake;D:\unitycore\src\version.rc.in;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">D:\unitycore\build-beta\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='MinSizeRel|Win32'">false</LinkObjects>
+      <Message Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">Building Custom Rule D:/unitycore/CMakeLists.txt</Message>
+      <Command Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/unitycore -BD:/unitycore/build-beta --check-stamp-file D:/unitycore/build-beta/CMakeFiles/generate.stamp
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal &amp; call :cmErrorLevel %errorlevel% &amp; goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd</Command>
+      <AdditionalInputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCXXInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeCommonLanguageInclude.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeGenericSystem.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeInitializeConfigs.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeLanguageInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeRCInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\CMakeSystemSpecificInitialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\CMakeCommonCompilerMacros.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Compiler\MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCXXLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Internal\CMakeCommonLinkerInformation.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Linker\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-Initialize.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC-CXX.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows-MSVC.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\Windows.cmake;C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\share\cmake-3.31\Modules\Platform\WindowsPaths.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeCXXCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeRCCompiler.cmake;D:\unitycore\build-beta\CMakeFiles\3.31.6-msvc6\CMakeSystem.cmake;D:\unitycore\cmake\models.cmake;D:\unitycore\src\version.rc.in;%(AdditionalInputs)</AdditionalInputs>
+      <Outputs Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">D:\unitycore\build-beta\CMakeFiles\generate.stamp</Outputs>
+      <LinkObjects Condition="'$(Configuration)|$(Platform)'=='RelWithDebInfo|Win32'">false</LinkObjects>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+  </ItemGroup>
+  <ItemGroup />
+  <ItemGroup>
+    <ProjectReference Include="D:\unitycore\build-beta\ZERO_CHECK.vcxproj">
+      <Project>{0D841D13-CFC2-3ED4-9D6E-480CCECDECEB}</Project>
+      <Name>ZERO_CHECK</Name>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCore.vcxproj">
+      <Project>{E57E94B9-860D-314A-9486-14B50E1BD2A6}</Project>
+      <Name>UnityCore</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetAssignmentTests.vcxproj">
+      <Project>{BE380ED4-E28A-3C29-9886-CE7EC371A00A}</Project>
+      <Name>UnityCoreAssetAssignmentTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetAssignments.vcxproj">
+      <Project>{BD08A92A-3283-314D-BCD0-E824287A9779}</Project>
+      <Name>UnityCoreAssetAssignments</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetPackage.vcxproj">
+      <Project>{D4E6F694-AC5B-3483-BA40-E07B09C48034}</Project>
+      <Name>UnityCoreAssetPackage</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetPackageAdmin.vcxproj">
+      <Project>{D378D3C5-C201-349A-8B20-EFC17B3F713D}</Project>
+      <Name>UnityCoreAssetPackageAdmin</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetPackageTests.vcxproj">
+      <Project>{B6AA622A-9D26-3194-A8C7-F1F2637E7C9A}</Project>
+      <Name>UnityCoreAssetPackageTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetSecurity.vcxproj">
+      <Project>{8E393EDC-996B-3133-9D48-D843F67F9B4B}</Project>
+      <Name>UnityCoreAssetSecurity</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetSessionTests.vcxproj">
+      <Project>{B12597D7-97F2-3A6D-9FF6-E7F1DB6E8B61}</Project>
+      <Name>UnityCoreAssetSessionTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssetTests.vcxproj">
+      <Project>{6FF3E05B-4981-36FA-B0F4-F897C265AEFE}</Project>
+      <Name>UnityCoreAssetTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssignmentEventTests.vcxproj">
+      <Project>{93488FCF-75E7-3361-9EAD-7AAC78151746}</Project>
+      <Name>UnityCoreAssignmentEventTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreAssignmentEvents.vcxproj">
+      <Project>{30F6B097-B26A-37DF-B786-1FFE217FA08D}</Project>
+      <Name>UnityCoreAssignmentEvents</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreCatalogBuild.vcxproj">
+      <Project>{476ECE20-17B4-35E4-AFEC-1A233BA36283}</Project>
+      <Name>UnityCoreCatalogBuild</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreCatalogBuildTests.vcxproj">
+      <Project>{35829CD9-6678-3893-B4C5-034AE539B5A5}</Project>
+      <Name>UnityCoreCatalogBuildTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreClientBridge.vcxproj">
+      <Project>{957BE26F-976A-3133-8BB2-915F5D04DC54}</Project>
+      <Name>UnityCoreClientBridge</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreClientBridgeTests.vcxproj">
+      <Project>{BD466EE5-519C-39DB-85E5-9B526C18CEB8}</Project>
+      <Name>UnityCoreClientBridgeTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreDev.vcxproj">
+      <Project>{0ABBB7B4-40B4-3699-B66F-954BDA7B7D11}</Project>
+      <Name>UnityCoreDev</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreDevCatalog.vcxproj">
+      <Project>{9E648BC0-BE6A-3005-8718-F1B98A223988}</Project>
+      <Name>UnityCoreDevCatalog</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreDevCatalogTests.vcxproj">
+      <Project>{7C9ED50F-D164-3550-AE84-E0F1C081C53C}</Project>
+      <Name>UnityCoreDevCatalogTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreDevLink.vcxproj">
+      <Project>{2D73956D-9EE3-3660-830C-71761A554CC8}</Project>
+      <Name>UnityCoreDevLink</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreDevTrust.vcxproj">
+      <Project>{D0C1329B-4AF7-3860-AE7C-904E3910A2F1}</Project>
+      <Name>UnityCoreDevTrust</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreGeometrySwapTests.vcxproj">
+      <Project>{C396FA4D-E605-39B3-BDD6-BB89350B2D4B}</Project>
+      <Name>UnityCoreGeometrySwapTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreHarness.vcxproj">
+      <Project>{02FFD9E4-A1A4-3204-8D9F-84832BE7587B}</Project>
+      <Name>UnityCoreHarness</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreManifestRevisionStore.vcxproj">
+      <Project>{0BE2552C-8EAF-3B06-AF74-AD50E3668567}</Project>
+      <Name>UnityCoreManifestRevisionStore</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreManifestRevisionTests.vcxproj">
+      <Project>{41D35B26-429E-3E3D-9D5F-A33D9A2FA04B}</Project>
+      <Name>UnityCoreManifestRevisionTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelCatalog.vcxproj">
+      <Project>{0AC2B39B-53D3-3AA7-A599-150832B221BB}</Project>
+      <Name>UnityCoreModelCatalog</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelCatalogTests.vcxproj">
+      <Project>{C9DA2685-7F86-38B9-98E3-26A4430A2E39}</Project>
+      <Name>UnityCoreModelCatalogTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelConsumer.vcxproj">
+      <Project>{46160480-210C-3889-91D7-0215E87EB68B}</Project>
+      <Name>UnityCoreModelConsumer</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelHostsTests.vcxproj">
+      <Project>{0F9D9134-036F-30AB-97BB-CD8CAD6F6641}</Project>
+      <Name>UnityCoreModelHostsTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelLogic.vcxproj">
+      <Project>{0D9AA26C-30B1-3E73-A139-0016C1D09A9E}</Project>
+      <Name>UnityCoreModelLogic</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelPartsTests.vcxproj">
+      <Project>{40D792E0-420F-32EE-80E7-B509D937893B}</Project>
+      <Name>UnityCoreModelPartsTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelStatusTests.vcxproj">
+      <Project>{E8C0BE5F-C1FD-3C7B-9DEB-805E429831E4}</Project>
+      <Name>UnityCoreModelStatusTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelTableTests.vcxproj">
+      <Project>{8AC2DBD1-8963-39FF-AFAB-4D9636C12EF7}</Project>
+      <Name>UnityCoreModelTableTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModelTests.vcxproj">
+      <Project>{BD8632CA-0821-3BD6-BCC5-3206FAA0EB89}</Project>
+      <Name>UnityCoreModelTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreModels.vcxproj">
+      <Project>{94E9346D-E788-386A-B701-D0187488D320}</Project>
+      <Name>UnityCoreModels</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativeAssignmentPlan.vcxproj">
+      <Project>{382A4D57-B363-33BB-A50C-A3EF36FEF680}</Project>
+      <Name>UnityCoreNativeAssignmentPlan</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativeAssignmentPlanTests.vcxproj">
+      <Project>{2B580F6F-C365-313F-BE6A-753FD6E6D574}</Project>
+      <Name>UnityCoreNativeAssignmentPlanTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativeFixture.vcxproj">
+      <Project>{90179B02-E3D7-37F0-865D-BF44A0340867}</Project>
+      <Name>UnityCoreNativeFixture</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativeLifecycleTests.vcxproj">
+      <Project>{2751A085-7535-3664-82EB-84F54F99A66D}</Project>
+      <Name>UnityCoreNativeLifecycleTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativePrototype.vcxproj">
+      <Project>{87D7B23D-E75D-3EF6-861B-F1AF6668B61A}</Project>
+      <Name>UnityCoreNativePrototype</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativeTests.vcxproj">
+      <Project>{EBCBB568-9AAF-31FF-BD8D-C0915EF5AC12}</Project>
+      <Name>UnityCoreNativeTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreNativeVisualTests.vcxproj">
+      <Project>{963373AF-8083-35BE-98D2-C26781A1AD55}</Project>
+      <Name>UnityCoreNativeVisualTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreOfflineVisualTests.vcxproj">
+      <Project>{E089A782-F001-3B00-A769-E7C91E18030A}</Project>
+      <Name>UnityCoreOfflineVisualTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreProtocolOffline.vcxproj">
+      <Project>{1698D81F-5B92-390A-AE69-8B6758C21310}</Project>
+      <Name>UnityCoreProtocolOffline</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreProtocolTests.vcxproj">
+      <Project>{7A2DA0C9-CBC9-3F1A-B437-5B818684538E}</Project>
+      <Name>UnityCoreProtocolTests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreProtocolV2Offline.vcxproj">
+      <Project>{EBF34B23-6A2F-30CA-8E22-4F5B976DDF41}</Project>
+      <Name>UnityCoreProtocolV2Offline</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreProtocolV2Tests.vcxproj">
+      <Project>{886D9FE6-2FF1-3E69-95ED-5C43952AF084}</Project>
+      <Name>UnityCoreProtocolV2Tests</Name>
+    </ProjectReference>
+    <ProjectReference Include="D:\unitycore\build-beta\UnityCoreSecurityTests.vcxproj">
+      <Project>{F4C60981-D39A-3AC4-8DDA-3A0A72A5128F}</Project>
+      <Name>UnityCoreSecurityTests</Name>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+  </ImportGroup>
+</Project>

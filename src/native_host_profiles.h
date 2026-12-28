@@ -52,6 +52,23 @@ inline constexpr std::uint32_t automobileCarNodes = 0x648, vehiclePrimaryColour 
 inline constexpr std::uint32_t vehicleColourTable = 0xB4E480, vehicleColourCount = 128;
 inline constexpr std::uint32_t frameModelling = 0x10, atomicGeometry = 0x18, atomicClumpLink = 0x40, clumpAtomicList = 0x08;
 inline constexpr std::uint32_t geometryMaterials = 0x20, materialColour = 0x04;
+// Tuning (disassembly, same code and addresses in both images): SetupRender 0x6D64F0 publishes
+// CVehicle+0x59C, the paint job texture, to SetEditableMaterialsCB 0x4C8220, which puts it on
+// materials (texture at 0x00) whose texture name (RwTexture+0x10) marks it. 0x732250 reads the
+// model id of an atomic at the plugin offset stored at 0x8D608C.
+inline constexpr std::uint32_t vehicleRemapTexture = 0x59C, materialTexture = 0x00, textureName = 0x10;
+inline constexpr std::uint32_t atomicIdOffset = 0x8D608C;
+// Number plates (disassembly, same addresses in both images): SetupRender puts the plate of the car
+// (CVehicle+0x588) on the plate material of its model (CBaseModelInfo* at modelInfos[id], +0x24) through
+// 0x6A2F00. The background is plateBacks[2] in town 1, [1] in towns 3 and 4, else [0] (0x6FDE50).
+inline constexpr std::uint32_t modelInfos = 0xA9B0C8, modelPlateMaterial = 0x24, plateBacks = 0xC3EF60, plateTown = 0xC81314;
+// Offset of the 24-byte frame name plugin, stored by NodeNamePluginAttach 0x72FAB0; clones copy the name (0x72F9F0).
+inline constexpr std::uint32_t frameNameOffset = 0xC87C5C;
+// Car paint pipeline (disassembly, same addresses in both images). CCarFXRenderer::CustomCarPipeClumpSetup
+// (clump) gives every atomic the reflective car pipeline through 0x5DA610, which prepares each
+// material with 0x5DA560 and 0x5DA230. The game does this for its own cars; repeating it is harmless.
+inline constexpr std::uint32_t carShineSetup = 0x5D5B40;
+inline constexpr std::array<std::uint32_t, 4> carShineCode{carShineSetup, 0x5DA610, 0x5DA560, 0x5DA230};
 // Weapon prototype (plugin-sdk, confirmed by static analysis of the approved EU image,
 // byte-identical code at identical addresses in both images, see
 // docs/weapon-runtime.md):

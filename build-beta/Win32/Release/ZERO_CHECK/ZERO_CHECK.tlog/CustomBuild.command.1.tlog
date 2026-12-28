@@ -1,0 +1,10 @@
+^D:\UNITYCORE\BUILD-BETA\CMAKEFILES\8FE6CD2CE5846A1F0714163C10EC7FA5\GENERATE.STAMP.RULE
+setlocal
+"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" -SD:/unitycore -BD:/unitycore/build-beta --check-stamp-list CMakeFiles/generate.stamp.list --vs-solution-file D:/unitycore/build-beta/UnityCore.sln
+if %errorlevel% neq 0 goto :cmEnd
+:cmEnd
+endlocal & call :cmErrorLevel %errorlevel% & goto :cmDone
+:cmErrorLevel
+exit /b %1
+:cmDone
+if %errorlevel% neq 0 goto :VCEnd

@@ -1,9 +1,10 @@
 #ifdef UNITYCORE_LINUX_DEV
 #include "remote_tls.h"
-#include <cstdlib>
 #else
 #include "pairing_pipe.h"
 #endif
+#include "model_selection.h"
+#include <cstdlib>
 #include <sdk.hpp>
 #include <Server/Components/Pawn/pawn.hpp>
 #include <map>
@@ -13,7 +14,6 @@ using namespace unity::devlink;
 namespace assignments = unity::offline;
 using unity::integration::AssetKind;
 
-constexpr std::uint64_t weaponOffset = 65536;
 constexpr std::size_t peerLimit = assignments::AssetAssignments::maxSessions;
 
 struct PlayerLifetime {
@@ -84,6 +84,19 @@ public:
             trust_ = loadTrust(root);
             require(trust_.catalog.manifest_version <= UINT32_MAX, "catalog revision outside assignment limits");
             revision_ = static_cast<std::uint32_t>(trust_.catalog.manifest_version);
+            const auto* sultan = std::getenv("UNITYCORE_DEV_SULTAN_ASSET");
+            const auto* ak47 = std::getenv("UNITYCORE_DEV_AK47_ASSET");
+            models_ = {sultan ? sultan : "-", ak47 ? ak47 : "-"};
+            // Keep the verified bytes immutable for the lifetime of the server. No file I/O on ticks.
+            const auto stage = [&](const unity::integration::CatalogEntry* asset, std::size_t slot) {
+                if (!asset) return;
+                const auto limits = unity::integration::CatalogLimits::development().file;
+                require(security::LoadVerifiedFile(root.wstring(), asset->dff, limits, files_[slot]) == security::Status::Ok &&
+                    security::LoadVerifiedFile(root.wstring(), asset->txd, limits, files_[slot + 1]) == security::Status::Ok,
+                    "selected model failed server file verification");
+            };
+            stage(selectedAsset(trust_.catalog, models_.sultan, AssetKind::Vehicle, sultanModel), 0);
+            stage(selectedAsset(trust_.catalog, models_.ak47, AssetKind::Weapon, ak47Model), 2);
             key_ = readBounded(keyPath, 104);
 #ifdef UNITYCORE_LINUX_DEV
             Nonce probe{};
@@ -325,6 +338,7 @@ private:
         if (!key_.empty()) SecureZeroMemory(key_.data(), key_.size());
 #endif
         key_.clear();
+        for (auto& file : files_) file.clear();
         enabled_ = false;
         if (error) core_->logLn(LogLevel::Warning, "unitycore_pairing disabled (%s)", error);
     }
@@ -359,8 +373,9 @@ private:
         return true;
     }
 
-    bool sendSnapshot(Peer& peer) {
+    bool sendSnapshot(Peer& peer, bool models) {
         if (peer.state == Peer::State::Pending) return write(peer, textBytes("pending\n"));
+        if (models) return write(peer, textBytes(modelSnapshot(trust_.catalog, peer.snapshot.id, models_)));
         std::string message = "snapshot " + std::to_string(peer.snapshot.id) + " " +
             std::to_string(peer.snapshot.count) + "\n";
         for (std::size_t i = 0; i < peer.snapshot.count; ++i) {
@@ -372,6 +387,26 @@ private:
                 std::to_string(item.version) + " " + item.assetId.data() + "\n";
         }
         return write(peer, textBytes(message));
+    }
+
+    bool reply(Peer& peer, Bytes request) {
+        if (request.size() == 1) {
+            if (request[0] == 'D') return write(peer, trust_.digest);
+            if (request[0] == '?' || request[0] == modelRequest.front())
+                return sendSnapshot(peer, request[0] == modelRequest.front());
+        }
+        if (peer.state != Peer::State::Paired || request.size() != 6 || request[0] != 'F' ||
+            request[1] > files_.size()) return false;
+        const Bytes file = request[1] ? files_[request[1] - 1] : trust_.signedCatalog;
+        std::uint32_t offset = 0;
+        for (unsigned i = 0; i < 4; ++i) offset |= static_cast<std::uint32_t>(request[i + 2]) << (8 * i);
+        if (offset >= file.size()) return false;
+        const auto remaining = file.subspan(offset);
+        const auto count = std::min(chunkSize, remaining.size());
+        std::array<std::uint8_t, chunkSize + 1> chunk;
+        chunk[0] = remaining.size() > count ? 1 : 0;
+        std::copy_n(remaining.begin(), count, chunk.begin() + 1);
+        return write(peer, Bytes(chunk).first(count + 1));
     }
 
     void poll(Peer& peer, std::uint64_t now) {
@@ -416,7 +451,7 @@ private:
         if (status == ReadStatus::Pending) return;
         const bool valid = status == ReadStatus::Ready && (peer.state == Peer::State::Authenticating ?
             size == data.size() && sendProof(peer, data, now) :
-            size == 1 && data[0] == '?' && sendSnapshot(peer));
+            reply(peer, Bytes(data).first(size)));
         if (valid) peer.deadline = now + loginTimeout;
         else disconnect(peer);
     }
@@ -546,6 +581,8 @@ private:
     int listener_{-1};
 #endif
     Trust trust_;
+    ModelSelection models_;
+    std::array<std::vector<std::uint8_t>, 4> files_;
     std::vector<std::uint8_t> key_;
     std::array<Peer, peerLimit> peers_;
     assignments::AssignmentEventCoordinator coordinator_{*this};

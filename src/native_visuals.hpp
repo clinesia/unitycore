@@ -105,7 +105,8 @@ inline constexpr std::uintptr_t drawCaller = 0x5343A1;
 // left hand). Identical in both supported images (static analysis, see
 // docs/weapon-runtime.md).
 inline constexpr std::uintptr_t weaponDrawCaller = 0x73308C, weaponLeftDrawCaller = 0x73311E;
-using Callers = std::array<std::uintptr_t, 2>;
+// Unused entries are 0, which is never a return address.
+using Callers = std::array<std::uintptr_t, 4>;
 
 // Draw-time clone selection that is not driven by a VisualSystem (allocation-free).
 struct CloneSelector {
@@ -113,6 +114,7 @@ struct CloneSelector {
 protected:
     ~CloneSelector() = default;
 };
+inline constexpr std::size_t maxFixedClones = 16;
 // Development weapon prototype: one private clone per fixed id, made at an
 // owner-thread safe point from a verified asset through the existing backend
 // path (native preparation, validation, residency, RpClumpClone). Clones stay
@@ -127,7 +129,7 @@ public:
     bool empty() const noexcept;
 private:
     struct Entry { std::uint16_t id{}; TemplateId owner{}; CloneId clone{}; };
-    std::array<Entry, 3> entries_{};
+    std::array<Entry, maxFixedClones> entries_{};
     LoadTicket next_{1};
 };
 inline constexpr std::uintptr_t drawEntry = 0x749B20;
@@ -152,10 +154,16 @@ bool entrySpanApproved(const std::array<unsigned char, 16>& live, const std::arr
 struct PresentationState {
     struct Frame { Matrix saved; void* frame; std::array<std::uint8_t, 16 - sizeof(void*)> pad; };
     struct Colour { void* material; std::uint8_t saved[4]; };
-    std::array<Frame, 6> frames{};
+    struct Texture { void* material; void* saved; };
+    struct Hidden { void* atomic; std::uint8_t flags; };
+    std::array<Frame, 12> frames{}; // up to six wheels, four doors, bonnet and boot
     unsigned frameCount{};
     std::array<Colour, 48> colours{};
     unsigned colourCount{};
+    std::array<Texture, 48> textures{};
+    unsigned textureCount{};
+    std::array<Hidden, 64> hidden{}; // clone parts that are replaced, missing or in the other damage state (maxCloneAtomics)
+    unsigned hiddenCount{};
     unsigned wheels{};      // clone wheel frames mirrored to their stock wheel
     unsigned wheelFrames{}; // clone wheel frames found
     unsigned expectedWheels{};     // baseline wheel frame count of this clone (captured at enable)
@@ -184,6 +192,9 @@ WheelScan scanClone(const void* clump, float scale, ReadMemory read, AtomicVisit
 // false: do not draw the clone this time (the stock clump is drawn instead).
 using Present = bool (__cdecl*)(void* entity, void* clone, PresentationState& state) noexcept;
 using Restore = bool (__cdecl*)(const PresentationState& state) noexcept;
+// Optional draw of stock parts that belong on top of the clone. Runs after the clone was drawn and
+// restored; original is the unhooked render. false: an engine write could not be undone.
+using Overlay = bool (__cdecl*)(void* entity, void* stock, Render original) noexcept;
 
 // Neutral paint written by remap_vehicle_colours for the primary / secondary
 // placeholders; these mark the paintable materials of a prepared clone.
@@ -208,23 +219,35 @@ int wheelNode(const Matrix& dummyRest) noexcept;
 bool mirroredWheel(const Matrix& stock, const Matrix& dummyRest, float lateral, float scale,
     float suspension, Matrix& out) noexcept;
 
+// Model-wide match, used instead of per-entity bindings: the live entity that owns this
+// stock clump and the clone id it shows, or null for the stock draw.
+struct ModelMatch {
+    virtual void* match(void* stock, std::uint16_t& id) noexcept = 0;
+protected:
+    ~ModelMatch() = default;
+};
+
 class DrawRouter {
 public:
     DrawRouter(LocalResolver& resolver, ResidentBackend& backend, VisualSystem& visuals, DWORD thread)
         : resolver_(resolver), backend_(backend), visuals_(visuals), thread_(thread) {}
     // No draw is substituted until a runtime driver supplies a verified pass predicate.
-    void enable(Eligible eligible, Present present = nullptr, Restore restore = nullptr) noexcept {
-        present_ = present; restore_ = restore; eligible_ = eligible;
+    void enable(Eligible eligible, Present present = nullptr, Restore restore = nullptr, Overlay overlay = nullptr) noexcept {
+        present_ = present; restore_ = restore; overlay_ = overlay; eligible_ = eligible;
     }
     void disable() noexcept { eligible_ = nullptr; }
     // Accepted RpClumpRender call sites and the clone source (null: the VisualSystem).
     // Set by the owner before any draw is routed.
     void configure(const Callers& callers, CloneSelector* selector) noexcept { callers_ = callers; selector_ = selector; }
+    void matchModels(ModelMatch* models) noexcept { models_ = models; }
     // Sticky for the router lifetime: once an undo fails no clone is drawn again and
     // the runtime driver must stop the session (bits: faultRoot, faultDictionary, faultPresentation).
     unsigned faults() const noexcept { return faults_; }
     bool drawing() const noexcept { return inDraw_; }
-    bool accepts(std::uintptr_t caller) const noexcept { return caller == callers_[0] || caller == callers_[1]; }
+    bool accepts(std::uintptr_t caller) const noexcept {
+        for (const auto accepted : callers_) if (accepted && caller == accepted) return true;
+        return false;
+    }
     const Callers& callers() const noexcept { return callers_; }
     void* draw(void* stock, std::uintptr_t caller, Render original) noexcept;
 private:
@@ -235,8 +258,10 @@ private:
     Eligible eligible_{};
     Present present_{};
     Restore restore_{};
+    Overlay overlay_{};
     Callers callers_{drawCaller, drawCaller};
     CloneSelector* selector_{};
+    ModelMatch* models_{};
     unsigned faults_{};
     bool inDraw_{};
 };

@@ -58,6 +58,11 @@ std::optional<std::size_t> NativeAssignmentBridge::find(std::string_view id) con
     return std::nullopt;
 }
 
+bool NativeAssignmentBridge::matches(std::string_view id, AssetKind kind, std::uint32_t version) const noexcept {
+    const auto index = find(id);
+    return index && assets_[*index].kind == kind && assets_[*index].version == version;
+}
+
 const char* NativeAssignmentBridge::assetId(std::size_t index) const noexcept {
     return index < assetCount_ ? assets_[index].id.data() : "";
 }
@@ -93,6 +98,8 @@ NativePlan NativeAssignmentBridge::plan(const VisibilityGate& gate, const Subjec
         e.handle = subject->handle;
         if (subject->kind != asset.kind) { e.outcome = Outcome::KindMismatch; continue; }
         if (subject->model != asset.baseModel) { e.outcome = Outcome::ModelMismatch; continue; }
+        e.lifetime = subject->lifetime;
+        e.heldObject = subject->heldObject;
         e.outcome = Outcome::Custom; // provisional
     }
     // Pass 2: an ambiguous local entity (two server entities bound to it) stays stock.
@@ -118,7 +125,7 @@ NativePlan NativeAssignmentBridge::plan(const VisibilityGate& gate, const Subjec
         auto& n = used[static_cast<std::size_t>(e.kind)];
         if (n == slotsPerKind) { e.outcome = Outcome::Capacity; continue; }
         e.slot = static_cast<std::uint8_t>(n + 1);
-        plan.slots[static_cast<std::size_t>(e.kind)][n] = {e.handle, e.asset, e.entity};
+        plan.slots[static_cast<std::size_t>(e.kind)][n] = {e.handle, e.asset, e.entity, e.lifetime, e.heldObject};
         ++n;
     }
     return plan;

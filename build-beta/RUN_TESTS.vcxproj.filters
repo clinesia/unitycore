@@ -1,0 +1,13 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <CustomBuild Include="D:\unitycore\build-beta\CMakeFiles\8fe6cd2ce5846a1f0714163c10ec7fa5\RUN_TESTS_force.rule">
+      <Filter>CMake Rules</Filter>
+    </CustomBuild>
+  </ItemGroup>
+  <ItemGroup>
+    <Filter Include="CMake Rules">
+      <UniqueIdentifier>{0C4C207D-17E2-381F-B69A-5B3301136C9D}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+</Project>

@@ -118,6 +118,8 @@ Stop and report on: a crash, a hang, any `*_failed`/`driver_disabled` line, a cu
 
 ## 8. Known limitations and remaining blockers
 
+> This table describes the single-player prototype. The player module `UnityCoreModels.asi` (`src/model_runtime.cpp`) mirrors wheels, paint, paint jobs, doors, bonnet and boot, merges the shared `vehicle.txd` textures and draws tuning components on top of the custom body (`src/model_parts.cpp`). Body damage is still not mirrored. The reflection data of car materials (MatFX environment map, reflection and specular plugins) is kept when it has exactly the form that the stock cars use; any other form is dropped, and the paint then stays matte. The module gives the custom body the game's own reflective car pipeline (`0x5D5B40`), unless an addon changed that code. Weapons keep no reflection data. Doors, tuning and reflections are tested offline only until an in-game run is recorded.
+
 | Item | Status |
 | --- | --- |
 | Live runtime evidence (gateway passthrough, visuals, transforms, restore) | Pending the owner's acceptance run. This is the next gate |
@@ -315,7 +317,7 @@ Known limitations, observed and accepted:
 | Observation | Cause |
 | --- | --- |
 | The interior looks incomplete | The private clone shows only the atomics kept by `vehicle_visual_subset`. Interior parts that depend on stock model-info setup are not reproduced |
-| Body damage on the custom visual is not synchronized | Only the intact `_ok` parts are kept. Panel and door damage states are not mirrored |
+| Body damage on the custom visual is not synchronized | Only the intact `_ok` parts are kept. Panel and door damage states are not mirrored. Superseded for the models runtime on 2026-12-27, see section 16 |
 | Mechanical damage and smoke still work | They are stock gameplay and effects, unaffected by the draw substitution |
 | Stock body damage appears after restoration | The stock clump always carried the damage. It becomes visible once the custom visual is withdrawn |
 
@@ -328,3 +330,25 @@ Known limitations, observed and accepted:
 | VB-3 Restoration presentation | Optionally hide stock damage at restoration or document it as expected. Owner decision |
 
 The production artifact and GTA-Clean were not affected by the acceptance run. Development continues with custom weapon support (`docs/weapon-runtime.md`).
+
+## 16. Models runtime: damage and number plates (2026-12-27)
+
+`UnityCoreModels.asi` applies these per draw and undoes them after the draw. Verified offline only; in-game acceptance is pending.
+
+- **Damage (VB-2):** each atomic of a car carries an intact (1) or damaged (2) flag behind its model id in the visibility plugin (`0x732370`). `0x6D2690` makes one of the two looks visible, or neither when the part fell off. The clone keeps its `_dam` atomics and follows the stock car per part: doors, bonnet, boot, bumpers, wings and windscreen. A part without a `_dam` atomic stays intact until it falls off. If the clone would exceed 64 atomics, all `_dam` atomics are left out.
+- **Number plate:** the clone materials `carplate` and `carpback` receive the plate texture of the car being drawn and the plate background of the town.
+- Broken lamps and flying parts are not mirrored. A part that flies off is still the stock model.
+- **Draw order:** glass writes depth, so the left windows, drawn before the right doors, hid the inside of those doors. `vehicle_visual_subset` now puts opaque atomics first, partly translucent ones next and fully translucent ones last. Glass that shares an atomic with opaque parts can still hide what is drawn after it.
+- Owner test of catalog revision 9 (2026-12-27): damage, repair, number plates and frame rate accepted. The owner accepted the draw order fix in game the same day.
+
+## 17. Models runtime: custom model per vehicle (2026-12-27)
+
+A stock car and its custom version share one base model and can exist side by side. The gamemode decides which vehicles are custom.
+
+- **Signal:** the server starts the number plate text of a custom vehicle with `{C0DE01}` (`customPlateMark` in `src/model_hosts.h`, `CUSTOM_MODEL_PLATE_MARK` in the gamemode; both must match). SA-MP keeps the raw text and removes colour codes before it draws the plate. No protocol, server plugin or catalog change is needed.
+- **Lookup:** `custom_vehicle` finds the game vehicle in the SA-MP vehicle pool and compares the start of its plate text. A vehicle that is not found, has no mark or cannot be read keeps the stock model.
+- **samp.dll offsets (both approved 0.3.DL-R1 files):** net game pointer `0x2ACA24`, pools `+0x3DE`, vehicle pool `+0x0C`; pool objects `+0x1134`, used flags `+0x3074`, game vehicles `+0x4FB4`; SA-MP vehicle plate text `+0x93`.
+- **Version mix:** an older ASI shows the custom model on every vehicle of the base model. This ASI with an older gamemode shows no custom vehicle.
+- Weapons are still replaced for the whole weapon id.
+- Verified offline: unit tests, and byte checks of the offsets against both samp.dll files. In-game acceptance is pending.
+- **Mixed GTA setups (2026-12-27):** a US executable with the EU `samp.dll`, and an EU executable with the US `samp.dll`, are accepted too. The code of both approved `samp.dll` files is identical, so only the executable selects the game addresses. Dev 1.3.12 checks the live game loop on all four pairs. Missing audio.asi and unrelated mods are fine with stock neighbours. Addon variants must match the exact known jumps, both stubs and return slots in a loaded audio.asi of sufficient size. An unknown layout keeps stock models (samp_or_audio_hook_not_recognised). Installer acceptance alone does not establish runtime compatibility. Offline tests only.

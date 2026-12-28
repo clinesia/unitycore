@@ -10,7 +10,7 @@ using Bytes = std::span<const std::uint8_t>;
 constexpr std::size_t max_bytes = 32 * 1024 * 1024;
 constexpr std::uint32_t rw_struct = 1, rw_string = 2, rw_extension = 3, rw_texture = 6, rw_material = 7,
     rw_material_list = 8, rw_frame_list = 14, rw_geometry = 15, rw_clump = 16, rw_native_texture = 21,
-    rw_dictionary = 22, rw_geometry_list = 26;
+    rw_dictionary = 22, rw_geometry_list = 26, rw_matfx = 0x120, rw_car_specular = 0x253F2F6;
 
 struct Malformed {};
 void require(bool condition) { if (!condition) throw Malformed{}; }
@@ -58,6 +58,13 @@ void put_u32(std::vector<std::uint8_t>& out, std::uint32_t v) {
 }
 std::vector<std::string> referenced(Bytes clump) {
     std::vector<std::string> names;
+    const auto add = [&](const std::string& name) {
+        if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+    };
+    const auto add_texture = [&](Bytes texture) {
+        take(texture, rw_struct);
+        add(lower(take(texture, rw_string).data));
+    };
     auto children = take(clump, rw_clump).data;
     take(children, rw_struct);
     take(children, rw_frame_list);
@@ -74,11 +81,18 @@ std::vector<std::string> referenced(Bytes clump) {
             take(material, rw_struct);
             while (!material.empty()) {
                 const auto child = take(material);
-                if (child.type != rw_texture) continue;
-                auto texture = child.data;
-                take(texture, rw_struct);
-                auto name = lower(take(texture, rw_string).data);
-                if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(name);
+                if (child.type == rw_texture) add_texture(child.data);
+                if (child.type != rw_extension) continue;
+                // Reflection plugins, in the only form that validation keeps (see shine_plugin).
+                auto plugins = child.data;
+                while (!plugins.empty()) {
+                    const auto plugin = take(plugins);
+                    require((plugin.type != rw_matfx || plugin.data.size() >= 20) && (plugin.type != rw_car_specular || plugin.data.size() >= 4));
+                    if (plugin.type == rw_matfx) {
+                        auto map = plugin.data.subspan(20);
+                        add_texture(take(map, rw_texture).data);
+                    } else if (plugin.type == rw_car_specular) add(lower(plugin.data.subspan(4)));
+                }
             }
         }
     }
@@ -141,6 +155,7 @@ const char* merge_generic_textures(NativeAssetData& data, std::span<const std::u
         merged.insert(merged.end(), payload.begin(), payload.end());
         // Full revalidation by the existing validator before the data is replaced.
         NativeAssetData candidate(data.dff_, std::move(merged));
+        candidate.car_shine_ = data.car_shine_;
         if (const auto reason = validate_native_asset(candidate)) return reason;
         data = std::move(candidate);
         if (added) *added = copied;

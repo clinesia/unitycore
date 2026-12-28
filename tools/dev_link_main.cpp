@@ -1,13 +1,15 @@
 #include <winsock2.h>
 
 #include "server_dev/pairing_pipe.h"
+#include "server_dev/client_bridge.h"
+#include "server_dev/host_identity.h"
+#include "server_dev/model_cache.h"
 #ifdef UNITYCORE_WIN32_REMOTE
 #include "server_dev/remote_tls.h"
 #endif
 #include <array>
 #include <iostream>
-#include <set>
-#include <sstream>
+#include <cstring>
 #include <stdexcept>
 #include <utility>
 
@@ -126,36 +128,6 @@ void check(const Trust& trust) {
     std::cout << "dev_link_authenticated catalog_sha256=" << security::ToHex(trust.digest) << '\n';
 }
 
-std::uint64_t validateSnapshot(std::string_view message, const Trust& trust) {
-    std::istringstream input{std::string(message)};
-    std::string line, type;
-    std::uint64_t session = 0;
-    std::size_t count = 0;
-    require(static_cast<bool>(std::getline(input, line)), "missing snapshot header");
-    std::istringstream header(line);
-    require(static_cast<bool>(header >> type >> session >> count) && type == "snapshot" && session &&
-        count <= unity::offline::AssetAssignments::maxAssignmentsPerSession && !(header >> type),
-        "malformed snapshot header");
-    std::set<std::pair<std::string, unsigned>> entities;
-    for (std::size_t i = 0; i < count; ++i) {
-        require(static_cast<bool>(std::getline(input, line)), "truncated assignment snapshot");
-        std::istringstream row(line);
-        unsigned entity = 0;
-        std::uint64_t generation = 0, revision = 0, version = 0;
-        std::string asset, extra;
-        require(static_cast<bool>(row >> type >> entity >> generation >> revision >> version >> asset) &&
-            (type == "vehicle" || type == "weapon") && entity < 65536 && generation && revision &&
-            version == trust.catalog.manifest_version && unity::valid_asset_id(asset) &&
-            entities.emplace(type, entity).second && !(row >> extra), "malformed or duplicate assignment");
-        const auto kind = type == "vehicle" ? unity::integration::AssetKind::Vehicle : unity::integration::AssetKind::Weapon;
-        require(std::any_of(trust.catalog.entries.begin(), trust.catalog.entries.end(), [&](const auto& entry) {
-            return entry.asset_id == asset && entry.kind == kind;
-        }), "snapshot asset outside the verified catalog");
-    }
-    require(!std::getline(input, line), "unexpected assignment rows");
-    return session;
-}
-
 HANDLE connectPairingPipe() {
     const auto deadline = GetTickCount64() + loginTimeout;
     do {
@@ -171,7 +143,7 @@ HANDLE connectPairingPipe() {
 }
 
 template<class Send, class Receive>
-void consume(const Trust& trust, std::string_view purpose, Send send, Receive receive) {
+void consume(const Trust& trust, std::string_view purpose, const fs::path* modelRoot, Send send, Receive receive) {
     Nonce nonce{};
     random(nonce);
     require(send(nonce), "cannot send the authentication challenge");
@@ -179,35 +151,54 @@ void consume(const Trust& trust, std::string_view purpose, Send send, Receive re
     require(receive(packet) == sizeof(PairingProof), "malformed pairing proof");
     PairingProof proof{};
     std::memcpy(&proof, packet.data(), sizeof(proof));
+    auto digest = trust.digest;
+    if (modelRoot) {
+        require(send(textBytes("D")) && receive(packet) == digest.size(), "missing catalog digest");
+        std::copy_n(packet.begin(), digest.size(), digest.begin());
+    }
     require(security::VerifySignature(trust.sessionPublic,
-        proofInput(nonce, proof.session, trust.digest, purpose, proof.challenge),
+        proofInput(nonce, proof.session, digest, purpose, proof.challenge),
         proof.signature) == security::Status::Ok, "pairing server proof rejected");
     std::cout << "pairing_code " << security::ToHex(proof.challenge) << '\n' << std::flush;
-    std::string previous;
-    std::uint64_t pairedSession = 0;
-    for (;;) {
-        require(send(textBytes("?")), "pairing session closed");
-        const auto size = receive(packet);
-        const std::string message(reinterpret_cast<const char*>(packet.data()), size);
-        if (message != previous) {
-            if (message == "pending\n") require(!pairedSession, "paired session was withdrawn");
-            else {
-                const auto session = validateSnapshot(message, trust);
-                require(!pairedSession || session == pairedSession, "assignment session changed on the same pipe");
-                pairedSession = session;
+    const auto poll = [&](auto accept, std::string_view request) {
+        std::string previous;
+        for (;;) {
+            require(send(textBytes(request)), "pairing session closed");
+            const auto size = receive(packet);
+            const std::string message(reinterpret_cast<const char*>(packet.data()), size);
+            if (message != previous) {
+                require(accept(message), "invalid or withdrawn assignment session");
+                std::cout << message << std::flush;
+                previous = message;
             }
-            std::cout << message << std::flush;
-            previous = message;
+            Sleep(100);
         }
-        Sleep(100);
+    };
+    if (modelRoot) {
+        bool paired = false;
+        poll([&](std::string_view message) {
+            if (paired) return false;
+            if (message == "pending\n") return true;
+            const auto result = syncModels(*modelRoot, trust, digest, message, [&](Bytes request, auto& response) {
+                require(send(request), "model download interrupted");
+                return receive(response);
+            });
+            paired = true;
+            std::cout << "model_cache catalog=" << (result.catalogDownloaded ? "downloaded" : "cached")
+                      << " downloads=" << result.downloads << " hits=" << result.hits << '\n';
+            return true;
+        }, modelRequest);
+    } else {
+        ClientBridge bridge(trust.catalog, proof.session);
+        poll([&](std::string_view message) { return bridge.accept(message); }, "?");
     }
 }
 
-void pair(const Trust& trust) {
+void pair(const Trust& trust, const fs::path* modelRoot) {
     const Handle peer(connectPairingPipe());
     DWORD mode = PIPE_READMODE_MESSAGE | PIPE_NOWAIT;
     require(SetNamedPipeHandleState(peer.get(), &mode, nullptr, nullptr), "cannot configure the pairing pipe");
-    consume(trust, pairingDomain, [&](Bytes message) { return writeMessage(peer.get(), message); },
+    consume(trust, pairingDomain, modelRoot, [&](Bytes message) { return writeMessage(peer.get(), message); },
         [&](auto& packet) { return readReply(peer.get(), packet); });
 }
 
@@ -222,7 +213,7 @@ std::string networkArgument(std::wstring_view value) {
     return ascii;
 }
 
-void remotePair(const Trust& trust, wchar_t** argv) {
+void remotePair(const Trust& trust, wchar_t** argv, const fs::path* modelRoot) {
     const auto host = networkArgument(argv[3]);
     const auto remotePort = checkedPort(networkArgument(argv[4]));
     const auto expectedName = networkArgument(argv[5]);
@@ -258,7 +249,7 @@ void remotePair(const Trust& trust, wchar_t** argv) {
         require(status == ReadStatus::Pending && GetTickCount64() < connectDeadline, "development TLS authentication failed or timed out");
         Sleep(10);
     }
-    consume(trust, remotePairingDomain, [&](Bytes message) { return channel.write(message); },
+    consume(trust, remotePairingDomain, modelRoot, [&](Bytes message) { return channel.write(message); },
         [&](auto& packet) {
             const auto deadline = GetTickCount64() + loginTimeout;
             for (;;) {
@@ -276,28 +267,36 @@ void remotePair(const Trust& trust, wchar_t** argv) {
 int wmain(int argc, wchar_t** argv) {
     try {
         const auto mode = argc > 1 ? std::wstring_view(argv[1]) : std::wstring_view{};
+        if (mode == L"host-check" && argc == 3) {
+            require(matchesHostFiles(argv[2]), "stock host file or GTA draw-site mismatch");
+            std::cout << "stock_host_files_verified rendering_disabled\n";
+            return 0;
+        }
         const bool server = mode == L"serve" && argc == 4;
-        const bool pairing = mode == L"pair" && argc == 3;
+        const bool pairing = (mode == L"pair" || mode == L"pair-models") && argc == 3;
 #ifdef UNITYCORE_WIN32_REMOTE
-        const bool remote = mode == L"remote" && argc == 9;
+        const bool remote = (mode == L"remote" || mode == L"remote-models") && argc == 9;
 #else
         const bool remote = false;
 #endif
         if (!server && !pairing && !remote && !(mode == L"check" && argc == 3)) {
-            std::cerr << "Usage: UnityCoreDevLink serve CATALOG_DIR SESSION_KEY | check CATALOG_DIR | pair CATALOG_DIR\n";
+            std::cerr << "Usage: UnityCoreDevLink serve CATALOG_DIR SESSION_KEY | check CATALOG_DIR | pair|pair-models CATALOG_DIR\n";
+            std::cerr << "       UnityCoreDevLink host-check GAME_DIR\n";
 #ifdef UNITYCORE_WIN32_REMOTE
-            std::cerr << "       UnityCoreDevLink remote CATALOG_DIR IPV4 PORT SERVER_DNS SERVER_CA CLIENT_CERT CLIENT_KEY\n";
+            std::cerr << "       UnityCoreDevLink remote|remote-models CATALOG_DIR IPV4 PORT SERVER_DNS SERVER_CA CLIENT_CERT CLIENT_KEY\n";
 #endif
             return 2;
         }
-        const auto trust = loadTrust(argv[2]);
+        const fs::path root(argv[2]);
+        const auto* modelRoot = (mode == L"pair-models" || mode == L"remote-models") ? &root : nullptr;
+        const auto trust = modelRoot ? loadPins(root) : loadTrust(root);
         if (pairing || remote) {
             try {
 #ifdef UNITYCORE_WIN32_REMOTE
-                if (remote) remotePair(trust, argv);
+                if (remote) remotePair(trust, argv, modelRoot);
                 else
 #endif
-                    pair(trust);
+                    pair(trust, modelRoot);
             }
             catch (...) {
                 std::cout << "stock_fallback\n" << std::flush;

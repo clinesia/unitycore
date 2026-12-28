@@ -5,6 +5,8 @@ namespace unity::devlink {
 inline constexpr std::string_view pairingDomain = "UNITYCORE-DEV-PAIRING-1";
 inline constexpr std::string_view remotePairingDomain = "UNITYCORE-DEV-REMOTE-TLS-1";
 inline constexpr std::size_t pipeBuffer = 16384;
+// The coordinator reserves zero. Vehicle IDs start at 1 and weapon IDs at 65537.
+inline constexpr std::uint64_t weaponOffset = 65536;
 inline constexpr std::uint64_t loginTimeout = 5000, pairingTimeout = 60000;
 
 struct PairingProof {

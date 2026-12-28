@@ -129,3 +129,29 @@ Owner-reported result (2026-12-24): isolated Custom Weapon Runtime Run 1 in GTA-
 The basic single-player custom weapon milestone is **closed**. The cosmetic limitations in section 7 stay as documented (muzzle flash, fixed base weapon and bindings, grip offset, other draw paths stock), and backlog WB-1 to WB-3 is unchanged. WB-4 (simultaneous vehicle and weapon sessions) is implemented by the combined runtime, see `docs/combined-runtime.md`.
 
 Note: since the combined runtime, the stop log lines carry the session, for example `stopped session=weapon reason=user_stop`, and F10 pressed during an active weapon session stops that session only.
+
+## 11. UnityCoreModels.asi (Phase 5, 2026-12-27)
+
+A separate ASI (`src/model_runtime.cpp`, targets in `cmake/models.cmake`) shows server-listed custom models inside SA-MP. The prototype and its guards are unchanged.
+
+- It reads the signed catalog once at start from `%LOCALAPPDATA%\Unity Launcher\models\active` and writes `models\status.json`.
+- Vehicles use draw routing with one shared clone per base model. Weapons, held or attached as objects, use a geometry swap on the game tick.
+- It runs only on the exact file hashes in `src/model_hosts.cpp`. Any other host stays stock with state `host_unsupported`.
+- A model that fails to load stays stock and is named in the status reason. An engine fault switches every custom model off for the session.
+
+### Accepted hosts
+
+| Host | gta_sa.exe | samp.dll | audio.asi |
+| --- | --- | --- | --- |
+| H1 | 1.0 EU `403EB9EC…B765` | `BCCDB297…CD4B` | none |
+| H2 | 1.0 US `F01A00CE…43AC` | Addon `10D12316…2880` | `ED09D9F9…12C1` |
+
+### Geometry functions
+
+US addresses are 0x749D40, 0x74CCB0 and 0x74CCC0. The EU functions are byte-identical at +0x50: 0x749D90, 0x74CD00 and 0x74CD10. Pool getters 0x54FFF0, 0x54FF90 and 0x550050 are the same in both files.
+
+### Vehicle colours above 127
+
+The stock table at 0xB4E480 has 128 entries. SA-MP copies 0x100 colours to `samp+0x2A8E70` (code at samp RVA 0xAA980 to 0xAAA43: `mov ebx,102A8E70h; mov ecx,100h; rep movsd`) and patches the colour operands at 0x4C8390, 0x4C8399 (+1) and 0x4C83A3 (+2). The runtime accepts indexes 0 to 255 only when those operands point at the SA-MP table. Otherwise the limit stays 0 to 127.
+
+This is static evidence plus unit tests. Colours of 128 and above have not been seen in the game yet.

@@ -14,7 +14,8 @@ constexpr std::size_t max_file_size = 32 * 1024 * 1024;
 constexpr std::uint32_t rw_struct = 1, rw_string = 2, rw_extension = 3, rw_texture = 6,
     rw_material = 7, rw_material_list = 8, rw_frame_list = 14, rw_geometry = 15,
     rw_clump = 16, rw_atomic = 20, rw_native_texture = 21, rw_dictionary = 22,
-    rw_geometry_list = 26, rw_bin_mesh = 0x50E, rw_frame_name = 0x253F2FE;
+    rw_geometry_list = 26, rw_bin_mesh = 0x50E, rw_frame_name = 0x253F2FE,
+    rw_matfx = 0x120, rw_car_reflection = 0x253F2FC, rw_car_specular = 0x253F2F6;
 
 struct Invalid {};
 struct Unsupported {};
@@ -133,7 +134,58 @@ void texture(Bytes& input, AssetBytes& out) {
     append(out, chunk, payload);
 }
 
-std::uint32_t material_list(Bytes& input, AssetBytes& out) {
+float real(Bytes bytes, std::size_t offset) {
+    const auto bits = u32(bytes, offset);
+    float value{};
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+// Copies one reflection plugin of a car material to out. Throws unless it has exactly the
+// form that the game's own cars use.
+void shine_plugin(const Chunk& plugin, AssetBytes& out) {
+    const auto data = plugin.data;
+    if (plugin.type == rw_matfx) {
+        // Environment map: material type, effect type, strength, frame buffer alpha, has texture, texture, no second effect.
+        require(u32(data, 0) == 2 && u32(data, 4) == 2 && std::isfinite(real(data, 8)) && u32(data, 12) <= 1 && u32(data, 16) == 1);
+        out.insert(out.end(), data.begin(), data.begin() + 20);
+        auto rest = data.subspan(20);
+        texture(rest, out);
+        require(rest.size() == 4 && u32(rest, 0) == 0);
+        append_u32(out, 0);
+    } else if (plugin.type == rw_car_reflection) {
+        // Scale x/y, movement x/y, strength, and a texture pointer that the game loads as is: it must be null.
+        require(data.size() == 24 && u32(data, 20) == 0);
+        for (std::size_t i = 0; i < 16; i += 4) require(std::fabs(real(data, i)) < 16.f); // stored in signed eighths
+        require(real(data, 16) >= 0.f && real(data, 16) <= 1.f);
+        out.assign(data.begin(), data.end());
+    } else {
+        // Specular strength and texture name.
+        require(data.size() == 28 && real(data, 0) >= 0.f && real(data, 0) <= 1.f);
+        texture_name(data.subspan(4));
+        out.assign(data.begin(), data.end());
+    }
+}
+void material_extension(Bytes& input, AssetBytes& out, bool car_shine) {
+    if (!car_shine) return extension(input, out);
+    const auto chunk = take(input, rw_extension);
+    auto children = chunk.data;
+    AssetBytes payload;
+    std::vector<std::uint32_t> kept;
+    while (!children.empty()) {
+        const auto plugin = take(children);
+        if ((plugin.type != rw_matfx && plugin.type != rw_car_reflection && plugin.type != rw_car_specular) ||
+            std::find(kept.begin(), kept.end(), plugin.type) != kept.end()) continue;
+        AssetBytes data;
+        try { shine_plugin(plugin, data); }
+        catch (const Invalid&) { continue; }
+        catch (const Unsupported&) { continue; }
+        kept.push_back(plugin.type);
+        append(payload, plugin, data);
+    }
+    append(out, chunk, payload);
+}
+
+std::uint32_t material_list(Bytes& input, AssetBytes& out, bool car_shine) {
     const auto chunk = take(input, rw_material_list);
     auto children = chunk.data;
     AssetBytes payload;
@@ -155,7 +207,7 @@ std::uint32_t material_list(Bytes& input, AssetBytes& out) {
         finite_floats(properties.data.subspan(16));
         append(material_data, properties);
         if (u32(properties.data, 12)) texture(parts, material_data);
-        extension(parts, material_data);
+        material_extension(parts, material_data, car_shine);
         require(parts.empty());
         append(payload, material, material_data);
     }
@@ -164,7 +216,7 @@ std::uint32_t material_list(Bytes& input, AssetBytes& out) {
     return count;
 }
 
-void geometry(Bytes& input, AssetBytes& out) {
+void geometry(Bytes& input, AssetBytes& out, bool car_shine) {
     const auto chunk = take(input, rw_geometry);
     auto children = chunk.data;
     AssetBytes payload;
@@ -186,7 +238,7 @@ void geometry(Bytes& input, AssetBytes& out) {
     finite_floats(info.data.subspan(morph_offset, 16));
     finite_floats(info.data.subspan(morph_offset + 24));
     append(payload, info);
-    const auto materials = material_list(children, payload);
+    const auto materials = material_list(children, payload, car_shine);
     for (std::uint32_t i = 0; i < triangles; ++i) {
         const size_t j = triangle_offset + 8ull * i;
         require(u16(info.data, j) < vertices && u16(info.data, j + 2) < vertices &&
@@ -197,7 +249,7 @@ void geometry(Bytes& input, AssetBytes& out) {
     append(out, chunk, payload);
 }
 
-AssetBytes validate_clump(Bytes input) {
+AssetBytes validate_clump(Bytes input, bool car_shine) {
     const auto root = take(input, rw_clump);
     auto children = root.data;
     AssetBytes payload;
@@ -228,7 +280,7 @@ AssetBytes validate_clump(Bytes input) {
     const auto geometry_count = u32(geometry_info.data, 0);
     require(geometry_info.data.size() == 4 && geometry_count > 0 && geometry_count <= 4096);
     append(geometry_data, geometry_info);
-    for (std::uint32_t i = 0; i < geometry_count; ++i) geometry(geometry_parts, geometry_data);
+    for (std::uint32_t i = 0; i < geometry_count; ++i) geometry(geometry_parts, geometry_data, car_shine);
     require(geometry_parts.empty());
     append(payload, geometries, geometry_data);
     for (std::uint32_t i = 0; i < atomics; ++i) {
@@ -377,9 +429,10 @@ const char* validate_native_asset(NativeAssetData& data) noexcept {
     data.validated_ = false;
     try {
         if (data.dff_.size() > max_file_size || data.txd_.size() > max_file_size) return "file_size_invalid";
-        auto dff = validate_clump(data.dff_);
+        auto dff = validate_clump(data.dff_, data.car_shine_);
         auto txd = validate_dictionary(data.txd_);
-        data = {std::move(dff), std::move(txd)};
+        data.dff_ = std::move(dff);
+        data.txd_ = std::move(txd);
         data.validated_ = true;
         return nullptr;
     } catch (const Unsupported&) { return "unsupported_renderware_format"; }
@@ -444,7 +497,30 @@ void remap_vehicle_colours(AssetBytes& clump) {
 }
 }
 
-const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float wheel_scale, AssetBytes& out) noexcept {
+namespace {
+// Draw order of an atomic by the material colours of its geometry: 0 opaque, 1 partly
+// translucent, 2 fully translucent. Glass writes depth, so whatever is drawn after it disappears behind it.
+std::vector<unsigned> translucency(Bytes geometries) {
+    std::vector<unsigned> result(u32(take(geometries, rw_struct).data, 0));
+    for (auto& order : result) {
+        auto geometry = take(geometries, rw_geometry).data;
+        take(geometry, rw_struct);
+        auto list = take(geometry, rw_material_list).data;
+        take(list, rw_struct);
+        bool opaque = false, translucent = false;
+        while (!list.empty()) {
+            auto material = take(list, rw_material).data;
+            const auto properties = take(material, rw_struct).data;
+            require(properties.size() >= 8);
+            (properties[7] == 255 ? opaque : translucent) = true;
+        }
+        order = !translucent ? 0u : opaque ? 1u : 2u;
+    }
+    return result;
+}
+}
+
+const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float wheel_scale, AssetBytes& out, bool keep_damaged) noexcept {
     out.clear();
     try {
         if (!(wheel_scale >= 0.1f && wheel_scale <= 4.0f)) return "wheel_scale_invalid";
@@ -489,13 +565,26 @@ const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float whe
         }
         const bool attach_wheels = wheel && !dummies.empty();
 
-        AssetBytes atomic_payload;
+        const auto dropped = [&](std::size_t i) {
+            const auto& name = names[u32(atomics[i].data, 12)];
+            return (!keep_damaged && ends_with(name, "_dam")) || ends_with(name, "_vlo") || name.starts_with("extra") ||
+                (attach_wheels && i == *wheel);
+        };
+        auto total_atomics = attach_wheels ? dummies.size() : 0;
+        for (std::size_t i = 0; i < atomics.size(); ++i) total_atomics += !dropped(i);
+        if (total_atomics > 64) keep_damaged = false; // maxCloneAtomics
+
+        const auto order = translucency(geometries.data);
+        std::array<AssetBytes, 3> payloads;
+        const auto payload_of = [&](std::size_t i) -> AssetBytes& {
+            const auto geometry = u32(atomics[i].data, 16);
+            require(geometry < order.size());
+            return payloads[order[geometry]];
+        };
         std::uint32_t kept = 0;
         for (std::size_t i = 0; i < atomics.size(); ++i) {
-            const auto& name = names[u32(atomics[i].data, 12)];
-            if (ends_with(name, "_dam") || ends_with(name, "_vlo") || name.starts_with("extra") ||
-                (attach_wheels && i == *wheel)) continue;
-            append(atomic_payload, atomics[i]);
+            if (dropped(i)) continue;
+            append(payload_of(i), atomics[i]);
             ++kept;
         }
         AssetBytes frame_struct(frame_info.data.begin(), frame_info.data.end());
@@ -521,7 +610,7 @@ const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float whe
                 AssetBytes atomic_data;
                 append(atomic_data, wheel_info, atomic_struct);
                 append(atomic_data, wheel_extension);
-                append(atomic_payload, atomics[*wheel], atomic_data);
+                append(payload_of(*wheel), atomics[*wheel], atomic_data);
                 ++kept;
             }
             const auto total = frame_count + static_cast<std::uint32_t>(dummies.size());
@@ -537,11 +626,11 @@ const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float whe
         append(payload, info, clump_info);
         append(payload, frames, frame_payload);
         append(payload, geometries);
-        payload.insert(payload.end(), atomic_payload.begin(), atomic_payload.end());
+        for (const auto& atomics_of_order : payloads) payload.insert(payload.end(), atomics_of_order.begin(), atomics_of_order.end());
         append(payload, tail);
         AssetBytes result;
         append(result, root, payload);
-        out = validate_clump(result);
+        out = validate_clump(result, true);
         remap_vehicle_colours(out);
         return nullptr;
     } catch (const Unsupported&) { out.clear(); return "unsupported_renderware_format"; }
@@ -551,13 +640,13 @@ const char* vehicle_visual_subset(std::span<const std::uint8_t> clump, float whe
 const char* prepare_vehicle_visual(NativeAssetData& data, float wheel_scale) noexcept {
     if (!data.validated_) { data = {}; return "asset_not_prepared"; }
     AssetBytes subset;
-    if (const auto reason = vehicle_visual_subset(data.dff_, wheel_scale, subset)) { data = {}; return reason; }
+    if (const auto reason = vehicle_visual_subset(data.dff_, wheel_scale, subset, data.car_shine_)) { data = {}; return reason; }
     data.dff_ = std::move(subset);
     return nullptr;
 }
 
-const char* prepare_native_asset(const std::filesystem::path& root, const VehicleAsset& asset,
-    NativeAssetData& data) noexcept {
+const char* prepare_asset(const std::filesystem::path& root, const VehicleAsset& asset,
+    NativeAssetData& data, bool car_shine) noexcept {
     data = {};
     try {
         const File directory{CreateFileW(root.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -568,6 +657,7 @@ const char* prepare_native_asset(const std::filesystem::path& root, const Vehicl
             return "path_invalid";
         const auto prefix = final_path(directory.handle) + L'\\';
         NativeAssetData loaded;
+        loaded.car_shine_ = car_shine;
         if (asset.verified_files) {
             const auto& verified = *asset.verified_files;
             auto limits = verified.limits;
@@ -585,6 +675,11 @@ const char* prepare_native_asset(const std::filesystem::path& root, const Vehicl
         return nullptr;
     } catch (...) { return "asset_read_failed"; }
 }
+
+const char* prepare_native_asset(const std::filesystem::path& root, const VehicleAsset& asset,
+    NativeAssetData& data) noexcept { return prepare_asset(root, asset, data, false); }
+const char* prepare_car_asset(const std::filesystem::path& root, const VehicleAsset& asset,
+    NativeAssetData& data) noexcept { return prepare_asset(root, asset, data, true); }
 
 const char* NativeAssetProbe::execute(const RenderWareApi& api, DWORD game_thread) noexcept {
     return execute_impl(api, game_thread, nullptr);

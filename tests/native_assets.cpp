@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 #include <initializer_list>
@@ -122,7 +123,8 @@ float read_f32(const AssetBytes& bytes, size_t offset) {
 }
 // Conventional SA vehicle hierarchy: body, damaged/LOD/extra parts, one wheel mesh
 // under wheel_rf_dummy and two further wheel dummies.
-AssetBytes vehicle_clump() {
+// glass_body: the body atomic, first in the file, uses a second, translucent geometry.
+AssetBytes vehicle_clump(bool glass_body = false) {
     const char* names[] = {"", "chassis", "chassis_dam", "chassis_vlo", "wheel_rf_dummy", "Wheel",
         "wheel_lf_dummy", "wheel_lb_dummy", "extra1"};
     const std::uint32_t parents[] = {UINT32_MAX, 0, 0, 0, 0, 4, 0, 0, 0};
@@ -148,11 +150,16 @@ AssetBytes vehicle_clump() {
     auto material = chunk(7, join({chunk(1, properties), chunk(3)}));
     auto geometry = chunk(15, join({chunk(1, geometry_info),
         chunk(8, join({chunk(1, words({1, UINT32_MAX})), material})), chunk(3)}));
+    if (glass_body) {
+        properties[7] = 100;
+        geometry = join({geometry, chunk(15, join({chunk(1, geometry_info), chunk(8, join({chunk(1, words({1, UINT32_MAX})),
+            chunk(7, join({chunk(1, properties), chunk(3)}))})), chunk(3)}))});
+    }
     AssetBytes atomics;
     for (std::uint32_t frame : {1u, 2u, 3u, 5u, 8u})
-        atomics = join({atomics, chunk(20, join({chunk(1, words({frame, 0, 5, 0})), chunk(3)}))});
+        atomics = join({atomics, chunk(20, join({chunk(1, words({frame, glass_body && frame == 1u ? 1u : 0u, 5, 0})), chunk(3)}))});
     return chunk(16, join({chunk(1, words({5, 0, 0})), chunk(14, join({chunk(1, frames), extensions})),
-        chunk(26, join({chunk(1, words({1})), geometry})), atomics, chunk(3)}));
+        chunk(26, join({chunk(1, words({glass_body ? 2u : 1u})), geometry})), atomics, chunk(3)}));
 }
 // One 4x4 DXT1 native texture named name (same layout as sample()).
 AssetBytes native_texture(const char* name, std::uint32_t mip_size = 8) {
@@ -175,13 +182,13 @@ AssetBytes padded(const char* text) {
     out.resize((out.size() + 3) & ~std::size_t{3}, 0);
     return out;
 }
-// sample() clump whose single material references texture name.
-AssetBytes textured_clump(const char* name) {
+// sample() clump whose single material references texture name and carries the given plugins.
+AssetBytes textured_clump(const char* name, AssetBytes plugins = {}) {
     auto raw = sample();
     AssetBytes properties(28, 0);
     properties[12] = 1; // textured
     auto material = chunk(7, join({chunk(1, properties),
-        chunk(6, join({chunk(1, {2, 0x11, 0, 0}), chunk(2, padded(name)), chunk(2, {0, 0, 0, 0}), chunk(3)})), chunk(3)}));
+        chunk(6, join({chunk(1, {2, 0x11, 0, 0}), chunk(2, padded(name)), chunk(2, {0, 0, 0, 0}), chunk(3)})), chunk(3, std::move(plugins))}));
     auto frame = words({1}); frame.resize(60, 0); std::memset(frame.data() + 52, 0xff, 4);
     auto geometry_info = words({2, 1, 3, 1});
     geometry_info.insert(geometry_info.end(), {1,0,0,0,0,0,2,0});
@@ -245,6 +252,53 @@ void generic_texture_tests() {
     require(unity::validate_native_asset(present) == nullptr &&
         unity::merge_generic_textures(present, generic, &added) == nullptr && added == 0,
         "textures already in the private dictionary are not duplicated");
+}
+// The reflection plugins of a car material as the stock cars store them.
+AssetBytes reals(std::initializer_list<float> values) {
+    AssetBytes out;
+    for (const float value : values) {
+        std::uint32_t bits{};
+        std::memcpy(&bits, &value, 4);
+        word(out, bits);
+    }
+    return out;
+}
+AssetBytes environment_map(std::uint32_t type = 2, float strength = 0.5f, std::uint32_t textured = 1, std::uint32_t second = 0, const char* name = "XVehicleEnv128") {
+    return chunk(0x120, join({words({type, 2}), reals({strength}), words({0, textured}),
+        chunk(6, join({chunk(1, {2, 0x11, 0, 0}), chunk(2, padded(name)), chunk(2, {0, 0, 0, 0}), chunk(3)})), words({second})}));
+}
+AssetBytes reflection(float scale = 1.f, float strength = 0.08f, std::uint32_t pointer = 0) {
+    return chunk(0x253F2FC, join({reals({scale, 1.f, 1.f, 1.f, strength}), words({pointer})}));
+}
+AssetBytes specular(float level = 0.3f, const char* name = "vehiclespecdot64") {
+    AssetBytes text(24, 0);
+    std::memcpy(text.data(), name, std::strlen(name)); // 24 characters leave no terminator
+    return chunk(0x253F2F6, join({reals({level}), text}));
+}
+void car_shine_tests() {
+    const auto visual = [](AssetBytes plugins) {
+        AssetBytes out;
+        require(unity::vehicle_visual_subset(textured_clump("body", std::move(plugins)), 0.7f, out) == nullptr, "car with reflection data accepted");
+        return out;
+    };
+    const auto matte = visual({});
+    const auto kept = [&](const AssetBytes& plugins) {
+        const auto out = visual(plugins);
+        return out.size() == matte.size() + plugins.size() && std::search(out.begin(), out.end(), plugins.begin(), plugins.end()) != out.end();
+    };
+    require(kept(environment_map()) && kept(reflection()) && kept(specular()) &&
+        kept(join({environment_map(), reflection(), specular()})), "the reflection data of a car material is kept unchanged");
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    auto cut = environment_map();
+    cut.resize(cut.size() - 4);
+    const auto cut_size = static_cast<std::uint32_t>(cut.size() - 12);
+    std::memcpy(cut.data() + 4, &cut_size, 4);
+    for (const auto& bad : {environment_map(1), environment_map(2, nan), environment_map(2, 0.5f, 0), environment_map(2, 0.5f, 1, 2),
+            environment_map(2, 0.5f, 1, 0, "../env"), cut, chunk(0x120), chunk(0x120, words({2, 2})),
+            reflection(16.f), reflection(nan), reflection(1.f, -0.1f), reflection(1.f, 1.1f), reflection(1.f, 0.08f, 0x1000), chunk(0x253F2FC, words({0})),
+            specular(nan), specular(2.f), specular(0.3f, "a/b"), specular(0.3f, "abcdefghijklmnopqrstuvwx"), chunk(0x253F2F6), chunk(0x253F2FA, {1, 2, 3, 4})})
+        require(visual(bad) == matte, "unsupported or damaged reflection data never reaches the engine");
+    require(visual(join({reflection(), reflection(1.f, 0.5f)})) == visual(reflection()), "only the first plugin of a kind is kept");
 }
 // SA weapon hierarchy: root, the gun body and the "gunflash" frame (case as in stock DFFs varies).
 AssetBytes weapon_clump(std::initializer_list<std::uint32_t> atomic_frames, const char* flash = "GunFlash") {
@@ -440,6 +494,11 @@ void vehicle_subset_tests() {
     AssetBytes again;
     require(unity::vehicle_visual_subset(out, 0.7f, again) == nullptr && read_u32(again, 24) == 4,
         "subset output remains a valid clump");
+    require(unity::vehicle_visual_subset(input, 0.7f, again, true) == nullptr && read_u32(again, 24) == 5, "damaged part kept on request");
+    // Glass is drawn last: frame of the first and of the last atomic (52 bytes each, before the 12-byte clump extension).
+    require(unity::vehicle_visual_subset(vehicle_clump(true), 0.7f, again, true) == nullptr && read_u32(again, 24) == 5, "translucent body accepted");
+    require(read_u32(again, again.size() - 12 - 5 * 52 + 24) == 2 && read_u32(again, again.size() - 12 - 52 + 24) == 1 &&
+        read_u32(again, again.size() - 12 - 52 + 28) == 1, "translucent atomic moved behind the opaque ones");
     require(unity::vehicle_visual_subset(input, 0.f, out) != nullptr && out.empty(), "invalid wheel scale rejected");
     auto truncated = input;
     truncated.resize(truncated.size() - 4);
@@ -478,6 +537,7 @@ int wmain(int argc, wchar_t** argv) {
         require(call_bytes(process_game) == original_bytes, "original GTA call encoding");
         vehicle_subset_tests();
         generic_texture_tests();
+        car_shine_tests();
         weapon_tests();
         require(call_bytes(0x10000000 + samp_process_rva) == samp_call, "verified SA-MP call encoding");
         constexpr std::array<unsigned char, 8> observed_gta{0x90,0xE8,0x5A,0xD5,0xFF,0xFF,0xE9,0xA5};
@@ -576,6 +636,21 @@ int wmain(int argc, wchar_t** argv) {
         write(asset.txd, raw.txd);
         NativeAssetData prepared;
         require(!unity::prepare_native_asset(root, asset, prepared), "registered asset prepared");
+        // Car paint: reflection data only on request, and its textures come from the generic dictionary.
+        {
+            const auto shine = join({environment_map(), reflection(), specular()});
+            write(asset.dff, textured_clump("body", shine));
+            const auto generic = texture_dictionary({native_texture("xvehicleenv128"), native_texture("vehiclespecdot64"), native_texture("other")});
+            std::uint32_t added{};
+            NativeAssetData matte, shiny;
+            require(!unity::prepare_native_asset(root, asset, matte) && !unity::prepare_car_asset(root, asset, shiny) &&
+                shiny.dff_size() == matte.dff_size() + shine.size(), "reflection data is kept only for cars");
+            require(!unity::merge_generic_textures(matte, generic, &added) && added == 0 &&
+                !unity::merge_generic_textures(shiny, generic, &added) && added == 2, "reflection textures merged");
+            require(shiny.dff_size() == matte.dff_size() + shine.size() && !unity::prepare_vehicle_visual(shiny, 0.7f) &&
+                shiny.dff_size() == matte.dff_size() + shine.size(), "reflection data survives the merge and the car preparation");
+            write(asset.dff, raw.dff);
+        }
         // The signed registry uses the existing verifier, then the exact returned bytes
         // are sanitized and loaded by the existing native preparation path.
         std::ofstream(root / "manifest.json") <<

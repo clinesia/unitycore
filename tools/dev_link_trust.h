@@ -38,28 +38,46 @@ inline std::vector<std::uint8_t> readBounded(const fs::path& path, std::uint64_t
 struct Trust {
     unity::integration::DevCatalog catalog;
     Digest digest{};
+    std::vector<std::uint8_t> catalogPublic;
     std::vector<std::uint8_t> sessionPublic;
+    std::vector<std::uint8_t> signedCatalog;
 };
 
-inline Trust loadTrust(const fs::path& root) {
+inline Trust loadPins(const fs::path& root) {
     using namespace unity::integration;
-    const auto limits = CatalogLimits::development();
-    const auto catalogKey = readBounded(root / L"catalog.public", security::kPublicKeyBlobSize);
     Trust trust;
+    trust.catalogPublic = readBounded(root / L"catalog.public", security::kPublicKeyBlobSize);
     trust.sessionPublic = readBounded(root / L"session.public", security::kPublicKeyBlobSize);
-    require(!checkDevTrust({catalogKey, trust.sessionPublic}, {}), "development trust keys rejected");
-    const auto manifest = readBounded(root / L"catalog.json", limits.file.max_manifest_bytes);
+    require(!checkDevTrust({trust.catalogPublic, trust.sessionPublic}, {}), "development trust keys rejected");
+    return trust;
+}
+
+inline void verifySignedCatalog(Trust& trust) {
+    using namespace unity::integration;
+    const Bytes bundle(trust.signedCatalog);
+    require(bundle.size() > security::kSignatureSize, "truncated signed catalog");
+    const auto manifest = bundle.first(bundle.size() - security::kSignatureSize);
+    require(verifyCatalog(manifest, bundle.last(security::kSignatureSize), trust.catalogPublic,
+        CatalogLimits::development(), trust.catalog) == security::Status::Ok &&
+        trust.catalog.schema_version == catalogSchemaV2 && trust.catalog.manifest_version &&
+        trust.catalog.manifest_version <= UINT32_MAX, "signed schema-2 catalog rejected");
+    require(security::Sha256(manifest, trust.digest) == security::Status::Ok, "cannot hash catalog");
+}
+
+inline Trust loadTrust(const fs::path& root) {
+    const auto limits = integration::CatalogLimits::development();
+    auto trust = loadPins(root);
+    trust.signedCatalog = readBounded(root / L"catalog.json", limits.file.max_manifest_bytes);
     const auto signature = readBounded(root / L"catalog.sig", security::kSignatureSize);
-    auto& catalog = trust.catalog;
-    require(verifyCatalog(manifest, signature, catalogKey, limits, catalog) == security::Status::Ok &&
-        catalog.schema_version == catalogSchemaV2, "signed schema-2 catalog rejected");
-    for (const auto& entry : catalog.entries) {
+    require(signature.size() == security::kSignatureSize, "invalid catalog signature length");
+    trust.signedCatalog.insert(trust.signedCatalog.end(), signature.begin(), signature.end());
+    verifySignedCatalog(trust);
+    for (const auto& entry : trust.catalog.entries) {
         std::vector<std::uint8_t> bytes;
         require(security::LoadVerifiedFile(root.wstring(), entry.dff, limits.file, bytes) == security::Status::Ok &&
             security::LoadVerifiedFile(root.wstring(), entry.txd, limits.file, bytes) == security::Status::Ok,
             "catalog asset failed size, path or hash verification");
     }
-    require(security::Sha256(manifest, trust.digest) == security::Status::Ok, "cannot hash catalog");
     return trust;
 }
 

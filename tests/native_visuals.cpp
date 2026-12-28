@@ -54,6 +54,8 @@ void* presentedEntity{}; void* presentedClone{};
 bool __cdecl present(void* e,void* clone,PresentationState& s) noexcept{++presented;presentedEntity=e;presentedClone=clone;s.wheels=1;return presentResult;}
 bool __cdecl restore(const PresentationState& s) noexcept{++restored;renderedBeforeRestore=s.wheels==1&&(lastDraw==presentedClone)==presentResult;return restoreResult;}
 void* __cdecl render(void* p){lastDraw=p;drawnX=ltm(p)->pos[0];if(clumps.contains(static_cast<Clump*>(p)))current=&changedDictionary;return p;}
+int overlayDraws{}; bool overlayResult=true;
+bool __cdecl overlay(void* e,void* stockClump,Render original) noexcept{CHECK(e==presentedEntity&&lastDraw==presentedClone);++overlayDraws;original(stockClump);return overlayResult;}
 // --- Revision 5.2: wheel discovery over a synthetic x86 clump (scanClone) ---
 struct FakeClump {
     alignas(16) std::uint8_t clump[16]{};
@@ -174,6 +176,26 @@ int wmain(){
     CHECK(router.draw(b,drawCaller,render)==b&&lastDraw!=b&&lastDraw!=cloneA&&drawnX==8&&current==nullptr);
     CHECK(router.draw(c,drawCaller,render)==c&&lastDraw==c);
     CHECK(router.draw(a,drawCaller+1,render)==a&&lastDraw==a);
+    {   // Model-wide replacement: every entity of a base model shares that model's clone.
+        struct Models final:ModelMatch{void* match(void* s,std::uint16_t& id) noexcept override{
+            for(int i=0;i<3;++i) if(s==&vehicles[i].stock){id=std::uint16_t(i==1?411:560);return vehicles[i].model==0?nullptr:&vehicles[i];} return nullptr;}} models;
+        FixedCloneSet shared; ResidentBackend sharedBackend(ops,GetCurrentThreadId(),root/"UnityAssets");
+        CHECK(shared.load(sharedBackend,560,*registry.find("variant_a"))==nullptr);
+        CHECK(shared.load(sharedBackend,411,*registry.find("variant_b"))==nullptr);
+        DrawRouter all(resolver,sharedBackend,visuals,GetCurrentThreadId());
+        all.configure({drawCaller,drawCaller},&shared); all.matchModels(&models); all.enable(eligible,present,restore);
+        a->matrix.pos[0]=4; b->matrix.pos[0]=8; c->matrix.pos[0]=12;
+        CHECK(all.draw(a,drawCaller,render)==a&&lastDraw!=a&&drawnX==4&&presentedEntity==&vehicles[0]); auto* sultan=lastDraw;
+        CHECK(all.draw(b,drawCaller,render)==b&&lastDraw!=b&&lastDraw!=sultan&&drawnX==8&&presentedEntity==&vehicles[1]);
+        CHECK(all.draw(c,drawCaller,render)==c&&lastDraw==sultan&&drawnX==12&&presentedEntity==&vehicles[2]);
+        vehicles[2].model=0; CHECK(all.draw(c,drawCaller,render)==c&&lastDraw==c); vehicles[2].model=560; // unlisted: stock
+        CHECK(all.draw(a,drawCaller+1,render)==a&&lastDraw==a&&all.faults()==0&&current==nullptr);
+        CHECK(shared.release(sharedBackend));
+        FixedCloneSet full;
+        for(int i=0;i<16;++i) CHECK(full.load(sharedBackend,std::uint16_t(400+i),*registry.find("variant_a"))==nullptr);
+        CHECK(std::string_view(full.load(sharedBackend,500,*registry.find("variant_a")))=="clone_capacity"&&full.release(sharedBackend));
+        presented=restored=0; a->matrix.pos[0]=4; b->matrix.pos[0]=8; c->matrix.pos[0]=0;
+    }
     {   // Presentation hooks: present -> clone draw -> restore, on the owner thread only.
         router.enable(eligible,present,restore);
         CHECK(router.draw(a,drawCaller,render)==a&&lastDraw==cloneA&&presented==1&&restored==1&&renderedBeforeRestore);
@@ -182,6 +204,19 @@ int wmain(){
         presentResult=false; // e.g. moving without mirrored wheels: stock drawn, partial state undone
         CHECK(router.draw(a,drawCaller,render)==a&&lastDraw==a&&presented==2&&restored==2&&renderedBeforeRestore);
         CHECK(router.faults()==0);
+        const int presentedBefore=presented, restoredBefore=restored;
+        overlayDraws=0;router.enable(eligible,present,restore,overlay);
+        presentResult=true;CHECK(router.draw(a,drawCaller,render)==a&&overlayDraws==1&&lastDraw==a&&router.faults()==0); // after the clone, on the stock clump
+        presentResult=false;CHECK(router.draw(a,drawCaller,render)==a&&overlayDraws==1);                                 // no clone, no overlay
+        presentResult=true;CHECK(router.draw(c,drawCaller,render)==c&&overlayDraws==1);                                  // stock vehicle
+        {   // flags of the stock clump that could not be put back stop the session
+            DrawRouter stuck(resolver,backend,visuals,GetCurrentThreadId());
+            stuck.enable(eligible,present,restore,overlay);overlayResult=false;
+            CHECK(stuck.draw(a,drawCaller,render)==a&&overlayDraws==2&&stuck.faults()==faultPresentation);
+            CHECK(stuck.draw(a,drawCaller,render)==a&&overlayDraws==2);overlayResult=true;
+        }
+        router.enable(eligible,present,restore);
+        presented=presentedBefore;restored=restoredBefore;
         DrawRouter faulty(resolver,backend,visuals,GetCurrentThreadId());
         faulty.enable(eligible,present,restore);
         presentResult=true; restoreResult=false; // an undo failure is recorded, sticky, and disables routing
